@@ -66,6 +66,15 @@ spec:
                   fi
                   exit $rc
               env:
+                # Two repos since 2026-12-20. This one is public and holds the code;
+                # k3s-iac-private pins it at a commit and is what Argo CD deploys.
+                # GIT_REMOTE is the repo the first pass judges and pin.py pushes to
+                # (the private one); GATE_PUBLIC_REMOTE turns on pin.py and the
+                # second pass, which judges the Renovate commits of this repo.
+                - name: GIT_REMOTE
+                  value: git@github.com:ludorl82/k3s-iac-private.git
+                - name: GATE_PUBLIC_REMOTE
+                  value: git@github.com:ludorl82/k3s-iac.git
                 # 30 min, not the 15 min default: Frigate (Recreate on one GPU,
                 # ~10 GB image) took ~6 min just to get its new pod scheduled on
                 # 2026-12-07 and the gate reverted 0.18.4 at 15 min as "health

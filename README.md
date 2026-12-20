@@ -1,3 +1,28 @@
+# k3s-iac
+
+The k3s workloads of my homelab ([labodeludo.dev](https://labodeludo.dev/)), as
+Argo CD deploys them. **This is the working repo**, not a copy: since 2026-12-20
+changes are made here, in the open.
+
+What is not here: a handful of private values (names of people, a private root
+certificate, meal times) and ten applications that are private as a whole. They
+live in a private repo that pins this one at a commit, adds those values as
+kustomize overlays, and is what Argo CD reads. A commit merged here is deployed
+when that pin moves, a few minutes later (`iac-gate/pin.py`).
+
+Names of people, the router and the NAS are stand-ins in this repo, and
+`kuma/private-ca.yaml` carries a made-up certificate. Everything else is real:
+domains, private addresses, host names, the comments.
+
+`argocd/apps/` here is documentation: the Applications that are applied are the
+private repo's. `topology.json` feeds the site's architecture page and is
+refreshed by hand for now.
+
+Pull requests are welcome; nothing here holds a secret, and merging does not
+deploy by itself. What follows is the README as it was before the split.
+
+---
+
 # k8s-iac
 
 ## Control plane (single-node, aws — since 2026-07-23; was 3-node HA 2026-07-22 through 2026-07-23)

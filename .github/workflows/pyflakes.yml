@@ -7,7 +7,6 @@ on:
   pull_request:
     branches: [main]
     paths:
-      - bob-livekit/**.py
       - mots-eveil/**.py
       - .github/workflows/pyflakes.yml
   workflow_dispatch:
@@ -18,9 +17,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - name: pyflakes bob-livekit/agent.py
+      - name: pyflakes mots-eveil
         run: |
           pip install --quiet pyflakes==3.4.0
-          python3 -m pyflakes bob-livekit/agent.py
-      - name: pyflakes mots-eveil
-        run: python3 -m pyflakes mots-eveil
+          python3 -m pyflakes mots-eveil

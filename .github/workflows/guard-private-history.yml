@@ -1,0 +1,35 @@
+# This repo took the NAME of a private one on 2026-12-20 (that one is now
+# k3s-iac-private, with all its history). An old clone still has
+# `origin = …/k3s-iac.git`, so a `git push origin some-branch` from it would
+# publish the whole private history here. This is the net under that mistake:
+# any ref that contains the first commit of the private history is deleted at
+# once, and the run fails so its author gets the mail.
+#
+# It narrows the exposure, it does not undo it: fix the remote of the clone
+# (`git remote set-url origin git@github.com:ludorl82/k3s-iac-private.git`).
+name: guard-private-history
+on:
+  push:
+    branches: ['**']
+    tags: ['**']
+permissions:
+  contents: write
+jobs:
+  guard:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: refuse the private history
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PRIVATE_ROOT: 7083abe27f4a4c65055315d1ac41b04e9c49fee1
+        run: |
+          if git cat-file -e "$PRIVATE_ROOT^{commit}" 2>/dev/null \
+             && git merge-base --is-ancestor "$PRIVATE_ROOT" HEAD; then
+            echo "::error::$GITHUB_REF carries the history of k3s-iac-private. Deleting it."
+            gh api -X DELETE "repos/$GITHUB_REPOSITORY/git/$GITHUB_REF"
+            exit 1
+          fi
+          echo "ok: $GITHUB_REF does not carry the private history"
