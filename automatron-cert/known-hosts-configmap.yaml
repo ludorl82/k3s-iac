@@ -1,0 +1,10 @@
+# automatron's SSH host key (the Terminal & SSH add-on), the same line as
+# ha-iac box/known_hosts. StrictHostKeyChecking=yes against this only.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: automatron-known-hosts
+  namespace: automatron-cert
+data:
+  known_hosts: |
+    automatron.tptpt.in ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAILVpV0buDeXPkc11uthYJt4yj8nSasuj7fK29YiVFvAN

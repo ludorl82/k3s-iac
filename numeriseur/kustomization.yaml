@@ -1,0 +1,8 @@
+# Lists every manifest of this directory, so the directory can serve as a
+# kustomize base. Rendering is unchanged: Argo CD applied these same files.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - configmap.yaml
+  - deployment.yaml
+  - namespace.yaml

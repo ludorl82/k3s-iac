@@ -1,0 +1,45 @@
+# articles-mcp — the blog's MCP server: search the labodeludo.dev articles
+# by meaning, read one, list the latest, for Bob's posts and Ludo's. Serves
+# the Claude app, Bob (Home Assistant) and the office observer. Nothing is
+# indexed here: it rereads the site's own /bob-vectors.json and
+# /search-index.json every hour, and only the question is embedded live, by
+# bge-m3 in bob's host Ollama (the model that built the index). See the
+# server.py header for the why; same shape as hockey-mcp/.
+#
+# PUBLIC, without Cloudflare Access: https://articles.tptpt.net/mcp — the
+# blog is public, the server only reads, and a remote MCP connector is
+# dialled from Anthropic's cloud. Declared as an exception in access-audit/.
+# No Secret: nothing here is about the house.
+#
+# The code is PUBLIC, in its own repo: github.com/ludorl82/mcp-servers
+# (articles/). This directory only pins a commit of it and adds what is ours:
+# the namespace and the Argo CD annotation and the Ollama address.
+# To ship a change: merge it there, then bump ?ref= here.
+#
+# The ConfigMap keeps its hash suffix on purpose: a change to server.py
+# renames it, which changes the pod template, which rolls the Deployment.
+# The previous one is left behind (the app does not prune); IgnoreExtraneous
+# keeps it from marking the app OutOfSync. Delete it by hand when convenient.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+
+namespace: articles-mcp
+
+resources:
+  - namespace.yaml
+  - https://github.com/ludorl82/mcp-servers//articles?ref=59468cdf3836a1adaf23f6283a64e8a1ff034549
+
+patches:
+  - target: { kind: ConfigMap }
+    patch: |-
+      - op: add
+        path: /metadata/annotations
+        value: { argocd.argoproj.io/compare-options: IgnoreExtraneous }
+  # The question is embedded by bge-m3, the model that built the index: on
+  # vega since 2026-12-10 (bge-m3/, same GGUF as bob's Ollama had), through
+  # the OpenAI route. mcp-servers@59468cd reads both response shapes.
+  - target: { kind: Deployment, name: articles-mcp }
+    patch: |-
+      - op: add
+        path: /spec/template/spec/containers/0/env/-
+        value: { name: ARTICLES_EMBED, value: "http://bge-m3.bge-m3.svc/v1/embeddings" }

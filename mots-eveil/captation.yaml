@@ -1,0 +1,177 @@
+# The wake-word recording page, https://eveil.tptpt.net: authorised people
+# record their takes there (the word, the close phrases, the household
+# ambience) from a computer or a phone. See README.md and
+# captation/server.py.
+#
+# Access: Cloudflare Access in front of the name (application "eveil", rule by
+# email: the two Google accounts), and the server re-checks the Access token
+# itself, like labo-mcp. Only through the tunnel: no eveil.tptpt.in name, and
+# a request that bypasses Access is refused (403).
+#
+# Secret outside git in this namespace (the repo has a public snapshot, and
+# these emails are the household's):
+#   mots-eveil-acces   aud         the audience (AUD) of the Access application
+#                      locuteurs   {"email": "locuteur-1", ...} as JSON
+#                      admin       the email that can create a word (Ludo)
+# Without it, the page starts and refuses everything.
+#
+# aria's wake-ups (2026-11-04): the ONLY other path, POST /depot/reveil, via
+# the private name eveil-depot.tptpt.in (pfsense-iac data/dns.yaml) and the
+# route below, which only lets /depot/ through. No Access: a token rules.
+#   mots-eveil-depot   jeton       shared with aria (/var/lib/secrets/aria-eveil-depot.token)
+# Without it, the drop-off is closed (403); the page still works.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: captation
+  namespace: mots-eveil
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: captation
+  template:
+    metadata:
+      labels:
+        app: captation
+    spec:
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65534
+        runAsGroup: 65534
+        seccompProfile: { type: RuntimeDefault }
+      initContainers:
+        # The immediate verdict (the current model listens to each take) needs
+        # pymicro-wakeword; pip installs it here, pinned by hash.
+        # If it fails (PyPI unreachable), the page starts anyway, without a
+        # verdict: never blocked by it.
+        - name: deps
+          image: python:3.15.3-slim-trixie
+          command:
+            - sh
+            - -c
+            - |
+              pip install --quiet --no-cache-dir --disable-pip-version-check \
+                --only-binary :all: --require-hashes --target /deps \
+                -r /app/requirements.txt \
+                || { echo "pymicro-wakeword not installed: no verdict"; rm -rf /deps/*; }
+          env:
+            - name: HOME
+              value: /tmp
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: { drop: ["ALL"] }
+          volumeMounts:
+            - { name: app, mountPath: /app, readOnly: true }
+            - { name: deps, mountPath: /deps }
+            - { name: tmp, mountPath: /tmp }
+      containers:
+        - name: captation
+          image: python:3.15.3-slim-trixie
+          command: ["python3", "-I", "/app/server.py"]
+          env:
+            - name: PORT
+              value: "8080"
+            - name: PYTHONUNBUFFERED
+              value: "1"
+            - name: EVEIL_DONNEES
+              value: /donnees
+            - name: EVEIL_DEPS
+              value: /deps
+            - name: EVEIL_ACCESS_EQUIPE
+              value: https://broken-scene-57ec.cloudflareaccess.com
+            - name: EVEIL_ACCESS_AUD
+              valueFrom: { secretKeyRef: { name: mots-eveil-acces, key: aud, optional: true } }
+            - name: EVEIL_LOCUTEURS
+              valueFrom: { secretKeyRef: { name: mots-eveil-acces, key: locuteurs, optional: true } }
+            - name: EVEIL_ADMIN
+              valueFrom: { secretKeyRef: { name: mots-eveil-acces, key: admin, optional: true } }
+            - name: EVEIL_DEPOT_JETON
+              valueFrom: { secretKeyRef: { name: mots-eveil-depot, key: jeton, optional: true } }
+          ports:
+            - containerPort: 8080
+              name: http
+          readinessProbe:
+            httpGet: { path: /healthz, port: http }
+            periodSeconds: 15
+            timeoutSeconds: 3
+          livenessProbe:
+            httpGet: { path: /healthz, port: http }
+            periodSeconds: 30
+            timeoutSeconds: 5
+            failureThreshold: 3
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: { drop: ["ALL"] }
+          volumeMounts:
+            - { name: app, mountPath: /app, readOnly: true }
+            - { name: deps, mountPath: /deps, readOnly: true }
+            - { name: tmp, mountPath: /tmp }
+            - { name: donnees, mountPath: /donnees }
+          resources:
+            requests: { cpu: 20m, memory: 96Mi }
+            limits: { memory: 384Mi }
+      volumes:
+        - name: app
+          configMap:
+            name: captation
+        - name: deps
+          emptyDir: {}
+        - name: tmp
+          emptyDir: {}
+        - name: donnees
+          persistentVolumeClaim:
+            claimName: mots-eveil
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: captation
+  namespace: mots-eveil
+spec:
+  selector:
+    app: captation
+  ports:
+    - name: http
+      port: 8080
+      targetPort: http
+---
+# The tunnel (cloudflared, "eveil.tptpt.net" rule on the Cloudflare side)
+# lands on Traefik on 443; only the public name is routed, never a .tptpt.in name.
+apiVersion: traefik.io/v1alpha1
+kind: IngressRoute
+metadata:
+  name: captation
+  namespace: mots-eveil
+spec:
+  entryPoints:
+    - websecure
+  routes:
+    - kind: Rule
+      match: Host(`eveil.tptpt.net`)
+      services:
+        - name: captation
+          port: 8080
+  tls: {}
+---
+# The drop-off for aria's wake-ups, on the home network only (tptpt.in is
+# private): /depot/ and nothing else. The server also refuses everything else
+# on this name (404), and without the token (403).
+apiVersion: traefik.io/v1alpha1
+kind: IngressRoute
+metadata:
+  name: captation-depot
+  namespace: mots-eveil
+spec:
+  entryPoints:
+    - websecure
+  routes:
+    - kind: Rule
+      match: Host(`eveil-depot.tptpt.in`) && PathPrefix(`/depot/`)
+      services:
+        - name: captation
+          port: 8080
+  tls: {}

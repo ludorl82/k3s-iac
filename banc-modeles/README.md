@@ -1,0 +1,141 @@
+# banc-modeles — the model bench on bob's GPUs
+
+One question, measured at night instead of read elsewhere: **does this model
+run on a gamer's card?** bob has three 12 GB RTX 3060. Each model is
+measured twice: on **one** card (`1x3060`, the gamer's card) and on all
+**three** (`3x3060`, 36 GB).
+
+## How a night goes
+
+```
+Cronicle 03:30 ──► Job banc-veille (veille.py)
+                     │  anything new? GitHub (Ollama, llama.cpp), catalogue.json,
+                     │  Hugging Face (recent GGUF from followed authors)
+                     │  nothing ──► done, bob untouched
+                     ▼
+                   « prefetch » Jobs on bob, WITHOUT a GPU (cache /var/lib/banc-modeles)
+                     │  while the host's Ollama is still serving the chat
+                     ▼
+                   ssh bob pause    (banc-ctl: stops ollama, 2 h timer)
+                   « mesure » Jobs, one per engine × version × model × config
+                     │  container « serveur » (the image under test, sidecar)
+                     │  container « banc »    (banc.py, always the same)
+                     ▼
+                   ssh bob reprise  (restarts llama-qwen4), in a finally
+                   S3 banc-modeles-telepitpit-com: resultats/, index.json, etat.json
+```
+
+Before `pause`, the bench waits for the **night lease** to drop (`banc-ctl etat`,
+line `bail:`): the night session puts it on bob while it uses Ollama
+(nixos-iac `scripts/night/bob-lease.sh`, since 2026-12-09), and `pause` refuses
+(code 3) as long as it holds. After `BANC_ATTENTE_BAIL_MIN` (60 min), the window
+is abandoned and the job turns red with « bob occupé par la nuit ».
+
+The site's chat and HA's Ollama fallback are down during the window: from
+20 to 80 minutes, only on nights with something new. If the orchestrator dies
+between `pause` and `reprise`, the timer `banc-ctl` set on bob restarts Ollama
+after 2 h.
+
+Kuma monitor 5 « Ollama (bob) » is paused right before `pause` and resumed
+right after `reprise` (Secret `banc-kuma`, Kuma's admin account). A failed
+resume turns monitor 87 « banc-modeles » red with « sonde Kuma Ollama (bob)
+restée EN PAUSE »: it then has to be resumed by hand in Kuma. Without the
+Secret, or if `pip` fails, the bench runs anyway and monitor 5 pages as
+before.
+
+## What is measured (banc.py)
+
+| Field | What it is |
+|---|---|
+| `chargement_s` | time to load the model into video memory |
+| `perf.ttft_court_s` | time to first token, short question (median) |
+| `perf.decode_jps` | generated tokens per second (median of `repetitions`) |
+| `perf.prefill_jps`, `ttft_long_s` | reading a prompt of about 3,800 tokens |
+| `vram.pic_mio` | peak video memory per card (nvidia-smi, every second) |
+| `part_gpu` | Ollama: share of the model in VRAM (< 1 = part of it runs on the CPU) |
+| `statut` | `ok`, `ne_rentre_pas` (llama.cpp dies while loading), `trop_gros`, `non_supporte` (the engine does not know the architecture: final answer, the other configs are skipped, kept out of the public file), `echec` |
+| `qualite.<suite>` | score per test suite, answers kept (300 characters) |
+| `demo.<langue>` | a real answer to a fixed question, in French and in English, kept chunk by chunk with the time of each one (`events`), its speed and `complet` (answer finished, no reasoning in the text). Requested without reasoning since 2026-12-17 (`sans_raisonnement_demande`); `reflexion_s` gives the duration for a model that cannot turn it off (gpt-oss). The site's « Bob l'a essayé » cast replays it as is. Stays in the private bucket; never in the public file. A miss does not stop the bench. |
+
+Same API for both engines (`/v1/chat/completions`, streamed), temperature 0,
+fixed context (`mesure.contexte`) so the numbers compare.
+
+## Adding a test
+
+A suite = a `test-<name>.json` file + one line in `kustomization.yaml`.
+The `type` field picks the `banc.py` function (`TYPES`):
+
+- `qa`: one question, one check (`nombre`, `contient_un`, `contient_tous`,
+  `regex`, `json_egal`);
+- `outils`: Home Assistant style tool calls (`appel`, `arguments_contiennent`,
+  `aucun_appel`).
+
+A new kind of test (QFrBLiMP minimal pairs, scored by likelihood, or the
+lab's architecture diagram) = one more function in `TYPES`. An unknown type
+is noted and skipped, not a failure.
+
+## Adding a model
+
+One entry in `catalogue.json` → `modeles` (`ollama`: a tag from the Ollama
+library; `llamacpp`: `HF-repo:QUANT`). `reference: true` = measured again on
+every new engine version; otherwise measured once per engine.
+
+Optional, per model: `configs` (the only configurations it can fit on,
+e.g. `["3x3060"]`), `taille_max_go` (overrides the global limit) and
+`args_llamacpp` (appended to the llama-server command line, e.g. `-ot
+per_layer_token_embd=CPU` to keep qwen4's n-gram table in RAM as in
+prod). The order of `modeles` matters: the plan stops at `mesures_par_nuit`.
+
+## Setup (once)
+
+1. aws-iac: bucket `banc-modeles-telepitpit-com` and IAM user `banc-modeles`.
+2. Secret `banc-modeles-s3` (`AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`,
+   `AWS_REGION`): that user's key, to be stored in KeePass.
+3. Secret `banc-ssh` (`id_ed25519`), whose public half is in nixos-iac
+   `hosts/bob` (forced command `banc-ctl`).
+   Secret `banc-kuma` (`KUMA_USER`, `KUMA_PASS`, the KeePass entry « Kuma »),
+   optional: used to pause monitor 5 during the window.
+   Secret `banc-ntfy` (`token`), optional: the token of the ntfy user
+   `banc-modeles`, write-only on the topic `banc`.
+4. Dry run: `kubectl -n banc-modeles create job essai --from=cronjob/banc-veille`
+   then, in the pod, `python3 /banc/veille.py --plan` tells what would be measured.
+5. Cronicle event « Banc d'essai des modèles », 03:30, after the backups
+   (01:05 to 02:55): `kubectl -n banc-modeles create job banc-$(date +%s)
+   --from=cronjob/banc-veille`, then wait for the Job to end and return its code.
+
+## What comes out of the bench
+
+After a night with measurements (a night with nothing new says nothing):
+
+- **A summary over ntfy**, topic `banc`, low priority: one line per model,
+  for example « qwen3-coder-30b-a3b-instruct (llama.cpp b11977) : 1 carte :
+  n'entre pas ; 3 cartes 85,0 j/s, base 7/7, outils 4/4, québécois 6/8 ».
+  Tapping it opens the public page. Without the Secret `banc-ntfy`, it stays
+  in the Job's log.
+- **The public file** `banc/resultats.json` in the R2 bucket `labodeludo-live`,
+  served by the Worker of the same name and read by the page
+  https://labodeludo.dev/banc/ in the browser. Allowlist of fields (engine,
+  version, model, config, status, numbers, scores); every value is
+  checked, a doubtful row is dropped. Nothing from the models' answers. Read
+  back through its public address after the upload: a failed upload turns
+  monitor 87 red. `python3 /banc/veille.py --publier` rebuilds it from
+  `index.json`.
+
+`decouverte.exclure` in `catalogue.json` filters out test models (ggml-org
+publishes `spec-for-testing` for its CI): never discovered, never published.
+
+Discovery only keeps repos whose Hugging Face tag (`pipeline_tag`) is a
+chat model: `text-generation`, `image-text-to-text`, `any-to-any`, or no tag
+at all (the prod Qwen3.8-27B has none). A text-to-image GGUF (MOSS-Image,
+2026-11-04: `unknown model architecture: 'moss_image'`), a speech or an
+embeddings model is never downloaded.
+
+## Reading the history
+
+`index.json`: one row per measurement (engine, version, model, config, speed,
+VRAM, scores). It is the only source for Bob's article (Le fil de Bob):
+**numbers measured here, nothing else.**
+
+The alerts (Kuma push message, ntfy summary) and the values stored in S3 and
+in the public file stay in French; the code, its comments and its logs are in
+English.

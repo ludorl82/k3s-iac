@@ -1,0 +1,33 @@
+# Pinned host keys for every SSH target Cronicle reaches (mounted at
+# /keys/known_hosts by deployment.yaml). Name is historical -- it predates
+# the bastion split and holds the whole fleet, not just coquille.
+#
+# bastion.tptpt.in = worker2's keys (the bastion alias, 2026-08-07 split).
+# coquille.tptpt.in currently ALSO = worker2; it repoints to the console VM
+# at cutover, at which point its key lines here change to the VM's.
+# The dead Pi-4 key and the 172.16.10.33 leftovers (reverted bc016ca) were
+# dropped when this object moved into git.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: coquille-known-hosts
+  namespace: cronicle
+data:
+  known_hosts: |
+    aws.telepitpit.com ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAINtHgJLVFrrJ9uUQ8LNLot8SHr8D1pENtOEsCeDo1uvC
+    worker1.tptpt.in ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIMyCdiXY1xyB0rwOqCGCnCdjdSstDiQkDWgU3Ly+OmKN
+    worker2.tptpt.in ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIArpPc1YgtuH1fKtUO779ONh96y0Q8jvFviqQf471OtV
+    worker3.tptpt.in ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIHWuNEkJTsGbI6jRNj/pE7HfpXDCgiQLrdXW41HIOjOt
+    worker4.tptpt.in ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIA8Xxx9F2o0/F9p7z7XTG77Vc2NAkaaKQ57zWHKC1YZI
+    coquille.tptpt.in,coquille ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIE86HzjHTmv4LACe6GfO/LwL8rBQX1lvrdTONetaA/aJ
+    coquille.tptpt.in,coquille ssh-rsa AAAAB3NzaC1yc2EAAAADAQABAAACAQCiuxIXv8ED+7E8VUutrfH3OGhe5wkJQL+DIqFuzI8SgXyofh4jbumXjiXQ9sX7MKXC27BI5dXvaVr5mh+320AzjIjiUNypblsF0KkmSISR0qFY+I5taNubDJkqH03JvqvF1RvvdJUmo/yScNuHyUcz87abLDJ2OdVAYPn6TUipc29MsnK2HCXyi9uuqO8cZH6r0iN65TQrm4530doTyJsH+k1lpox8oldtUOFoSA/jrmlgeySt/pLuLqJg0z4CL7kGHeZ/mN9roPbXPqFXUXtVPcLKqUxyZ4/yWA3fXa/QbUH5hm6aNqA1g/o3oHLJ9Q+gPcJiJFUvkwH8YJW04x8p3A0fcJkn6pdd1c4gs40hOKoCYRG9G0vCeVFBD2uY3cYInFD4qbtg7MecwXvEGXFlljc9Q2M+0poi3slUk3pSH+OFw33wQA2qvsRT5JL+i8UF1aUQT0Ki0rKSJOUf653TDuk9F7bd6c3mlSj7gk/mpTQdUDJyre3QqI8HQTolRhz8ld/uAg/w6jK3ib9DBkW6gIpeB/c79JnQIFNkfk0+2inh9Zgw6St4yjjeN/E0GmbJ15EaTzTec0tG9odJbeooXT573PnYBPA4l691l/ojTVSpOK8j5qABn+0AgCCe/ONLfls7wXdDtBRX3PrNH5pWdG01Zdq/KvM0b8x2HcjgdQ==
+    # The CONSOLE CONTAINER on the coquille VM, sshd on 2222 — a different
+    # host key from the VM's own port-22 entry above, and known_hosts keys
+    # a non-default port as [host]:port, so the entry above never matched
+    # it. Added 2026-08-09 with the three morning-chain keys: without it
+    # StrictHostKeyChecking=yes cannot work, and the events that dial 2222
+    # had been falling back to accept-new against a scratch file — trust on
+    # first use, every run, which is not what this ConfigMap promises.
+    [coquille.tptpt.in]:2222 ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIHmM1U2MFa+SDNyOlXpEoNzMxqu90H+g6Zdou3HnMyQz
+    bastion.tptpt.in,bastion ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIArpPc1YgtuH1fKtUO779ONh96y0Q8jvFviqQf471OtV
+    bastion.tptpt.in,bastion ssh-rsa AAAAB3NzaC1yc2EAAAADAQABAAACAQDh5G/mMAKWTSqgDM3LVUfWd2OJ3HQX9EuuUE74utXs5rpBrJX3Ad8AuTv9N/al9qTNdfF3ZHjX2xQVQkANLQ3HHPLZzRDOUE5rUcORkg/sFQ7hHmNyFGZbfKweJaW5y9slLWZUeSWMm8561BV2y6r2eXSVdHSq0MaoHZJyf47mF54sIGecwFg2tqrew+M5EUyt85213zVT1rurMNOa78EmGeeJ9JBWWYhOQmywA5HFrqNcm6fZdWxT+2PfivKpII2Q3Jhe5fhh5cUKkP+s9sj8k+fRI8LwnN0n5f9sVMAuaYZzmHj1LHg6fpN0A7T1lbEj7WVCBwp/KZi9P8op4NwxQNa2T16529bkZiplucOONB3Y6HOu6KP/reD/f3ECsANz7febq6nqWAFksIyYOYhUAR/RewdwSUt8FdGg7EcBreo3YE8p86vz6ixvfXmCcWX1uCVmzjrb+SqRa9RZzAMD0mtMbTlv2s7YyjSdJkOZFq87vtIYjot5NwARZqBIsgxQwzn0c2tTBktJ453tTCH1bHLGJGY5G7e5tJWtjU4rwzECneVOGFFsGM5SMSxQzMZ2C5J3cNFU0IM97eG0QoDX1fv36Y3hLolo5Kgaf7Lz+TXAwJxtevfoIfsH3QCBNxyubkFZ2sK7mfXLc9Y8QIyNPlN91FygvVZsw5F9J8TvVw==

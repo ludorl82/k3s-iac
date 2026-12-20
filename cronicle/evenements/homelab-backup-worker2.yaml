@@ -1,0 +1,31 @@
+# Cronicle event. THE SOURCE IS HERE: a change made in Cronicle's UI
+# without going through this file is drift, reported every day by
+# « Cronicle Drift Check » (cronicle/cronicle-iac.py). See cronicle/README.md.
+id: emrv8zv7801
+title: "Homelab Backup (worker2)"
+category: Backups
+enabled: 1
+timing:
+  hours:
+  - 2
+  minutes:
+  - 15
+timezone: "America/Toronto"
+target: main
+plugin: shellplug
+timeout: 3600
+catch_up: 1
+max_children: 0
+notes: |-
+  Nightly homelab backup from worker2 (the bastion) to S3.
+
+  Runs on worker2 via bastion.tptpt.in over an SSH forced-command key
+  (/keys/backup).
+  Alerts: Kuma push monitor 20 "Homelab Backup (worker2)".
+  Runbook: net-cfgs/credentials.md.
+params:
+  script: |-
+    #!/bin/sh
+    ssh -i /keys/backup/id_ed25519 -o UserKnownHostsFile=/keys/known_hosts -o StrictHostKeyChecking=yes ludorl82@bastion.tptpt.in
+  annotate: 1
+  json: 0

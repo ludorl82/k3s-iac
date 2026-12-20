@@ -1,0 +1,32 @@
+# Root cert of the lab's private CA (pki.telepitpit.com). Public material, safe
+# in git — it is the same cert the NixOS fleet installs declaratively via
+# nixos-iac modules/private-ca.nix. Mounted into the Kuma pod and pointed at by
+# NODE_EXTRA_CA_CERTS so *.tptpt.in monitors validate properly rather than
+# being downgraded to ignoreTls.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: private-ca
+  namespace: kuma
+data:
+  pki-telepitpit-root.crt: |
+    -----BEGIN CERTIFICATE-----
+    MIIDWzCCAkOgAwIBAgIURKrNY9EdrEXO5sd56KTAOzPerLcwDQYJKoZIhvcNAQEL
+    BQAwPTELMAkGA1UEBhMCWFgxFDASBgNVBAoMC0V4YW1wbGUgTGFiMRgwFgYDVQQD
+    DA9wa2kuZXhhbXBsZS5jb20wHhcNMjYxMjIwMjAyNjI0WhcNMjcwMTE5MjAyNjI0
+    WjA9MQswCQYDVQQGEwJYWDEUMBIGA1UECgwLRXhhbXBsZSBMYWIxGDAWBgNVBAMM
+    D3BraS5leGFtcGxlLmNvbTCCASIwDQYJKoZIhvcNAQEBBQADggEPADCCAQoCggEB
+    ALkjrWjmV5RXrQgZClxbRQEtIDOiomWaLL+rR4NP45Kf7fuER6vgmMua5pygH6oC
+    PS8w3wDfjzNAWfOnxMfgthjoulW6tz5wpQ3nRgKp8/U0/QTibOfGUL+sHBvRqq53
+    ph09AqIkIFcNOehtvKU/dzWdakXfVrEpOL3xXPgiqp10RosC3TNOdgehcuJA9kqp
+    V01sTSDWYw53epPM9B4YOV0JegS5MFL3MH1Xxy0cvbotupGI79SXN1JuociGO7dX
+    R4h9LfZJP0KZ8/f6C6obVKDkTT8gBHAT59pbk3bEFcXH/Z5IWg1p3fZiAi2UsVd2
+    ho3672jAhtDTrDSi+EK4atsCAwEAAaNTMFEwHQYDVR0OBBYEFKU3Fh6fxuoZdoeg
+    7KOW5aRRf01JMB8GA1UdIwQYMBaAFKU3Fh6fxuoZdoeg7KOW5aRRf01JMA8GA1Ud
+    EwEB/wQFMAMBAf8wDQYJKoZIhvcNAQELBQADggEBAK2r9b2hsuwCpznFeHaoW8cK
+    lhezQVs0KmHwAK12+D/3oiQ4HCGvka4Zdgc5yMcn7QqSDSuyZqebmQDf4CdzN6lw
+    RUNGzjnC9XInANe0kjpcFycGHTfbulNvMLK2QtZsdnE15tluEHmXEg7cGJ4w6MF0
+    Vi4mfSZUuLQ8022l75zqqHT3zuXBsf1plcLT7fY3E/swPlFkU48ytKMHoHHF2q+4
+    1EthzmSoJlY0oj7zpFUW2iqHEpdzRs/uhNsW9AiVp8RN+2YzRKRH+dNy736ZFEhG
+    ventpHIeJrHx2ZbXv0ne/WkHFXO9dvh1jaVLmLN0UXZHMQvCMR/DJWFmZFbZbbg=
+    -----END CERTIFICATE-----

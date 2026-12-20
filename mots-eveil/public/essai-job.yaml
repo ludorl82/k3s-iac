@@ -1,0 +1,83 @@
+# MANUAL TRIAL of the PUBLIC wake-word trainer, on bob. The code lives in
+# the public repo ludorl82/mots-eveil; this Job downloads it at a PINNED
+# commit, installs the environment with its
+# installer.sh and starts the training. NOT in kustomization.yaml: Argo CD does
+# not apply it. Throwaway namespace `mots-eveil-essai-public`, WITHOUT the
+# `mots-eveil` PVC (the real voices are not even mounted) and WITHOUT the Google
+# Secret (Google voices remain an option we do not turn on here).
+#
+#   kubectl create ns mots-eveil-essai-public
+#   kubectl apply -f mots-eveil/public/essai-job.yaml
+#   ... read the log, then: ssh bob ls /var/lib/mots-eveil/public-essai/modeles/*/*
+#   kubectl delete ns mots-eveil-essai-public          # the cleanup
+#
+# To change the code version: change EVEIL_DEPOT_COMMIT (never "main").
+# The data folder is a NEW folder on bob (hostPath), never the NAS.
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: eveil-public-essai
+  namespace: mots-eveil-essai-public
+spec:
+  backoffLimit: 0
+  activeDeadlineSeconds: 50400
+  ttlSecondsAfterFinished: 86400
+  template:
+    metadata:
+      labels:
+        app: eveil-public-essai
+    spec:
+      restartPolicy: Never
+      automountServiceAccountToken: false
+      nodeSelector:
+        kubernetes.io/hostname: bob
+      runtimeClassName: nvidia-cdi
+      containers:
+        - name: entraineur
+          image: tensorflow/tensorflow:2.22.0-gpu
+          command:
+            - bash
+            - -c
+            - |
+              set -euo pipefail
+              REPO=/tmp/depot
+              mkdir -p "$REPO"
+              python3 - "$EVEIL_DEPOT_COMMIT" <<'PY' | tar -xz -C "$REPO" --strip-components=1
+              import sys, urllib.request
+              url = f"https://api.github.com/repos/ludorl82/mots-eveil/tarball/{sys.argv[1]}"
+              sys.stdout.buffer.write(urllib.request.urlopen(url, timeout=120).read())
+              PY
+              VENV=/cache/venv-eveil-$(cat "$REPO/entraineur/requirements.txt" <(echo "$EVEIL_MWW_COMMIT") | sha256sum | cut -c1-12)
+              export EVEIL_MWW_COMMIT
+              bash "$REPO/installer.sh" "$VENV"
+              SITE=$("$VENV/bin/python" -c 'import site; print(site.getsitepackages()[0])')
+              export LD_LIBRARY_PATH="$(ls -d "$SITE"/nvidia/*/lib | tr '\n' ':')${LD_LIBRARY_PATH:-}"
+              mkdir -p "$EVEIL_DONNEES/mots/$EVEIL_MOT"
+              cat > "$EVEIL_DONNEES/mots/$EVEIL_MOT/fiche.json" <<'JSON'
+              {"phrase": "Hé Cumulus",
+               "variantes": ["Hey Cumulus", "Eh Cumulus"],
+               "negatifs_proches": ["Cumulus", "Hé Cumul", "Hé Romulus", "Hé plus", "Un cumulus"],
+               "cible_fausses_detections_h": 0.5}
+              JSON
+              exec "$VENV/bin/python" -u "$REPO/entraineur/entrainer.py"
+          env:
+            # The commit of the mots-eveil repo (head of main, MIT).
+            - { name: EVEIL_DEPOT_COMMIT, value: 09314f849d00e1d14490d77a705e8cb237f365d1 }
+            - { name: EVEIL_MWW_COMMIT, value: 4665173cd35f1cff9a61e06fc427f124766c488e }
+            - { name: EVEIL_MOT, value: cumulus }
+            - { name: EVEIL_DONNEES, value: /cache/public-essai }
+            - { name: EVEIL_CACHE, value: /cache }
+            - { name: EVEIL_TF_MEMOIRE_MIO, value: "3000" }
+            - { name: NVIDIA_VISIBLE_DEVICES, value: all }
+            - { name: NVIDIA_DRIVER_CAPABILITIES, value: "compute,utility" }
+            - { name: TF_CPP_MIN_LOG_LEVEL, value: "1" }
+          resources:
+            requests: { cpu: "2", memory: 6Gi }
+            limits: { memory: 20Gi }
+          volumeMounts:
+            - { name: cache, mountPath: /cache }
+      volumes:
+        - name: cache
+          hostPath:
+            path: /var/lib/mots-eveil
+            type: DirectoryOrCreate

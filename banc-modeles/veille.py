@@ -1,0 +1,688 @@
+#!/usr/bin/env python3
+"""The model bench's orchestrator (CronJob banc-veille).
+
+Every night, started by Cronicle:
+  1. looks for something new: an Ollama release, a llama.cpp build (at most
+     one per `intervalle_jours`), a model added to the catalogue, a recent
+     GGUF model published on Hugging Face by a followed author;
+  2. nothing new: exits in a few seconds, without touching bob;
+  3. otherwise, downloads the models into bob's cache with Jobs WITHOUT a GPU,
+     while the host's Ollama is still serving the site's chat;
+  4. pauses bob's Ollama (SSH, forced command banc-ctl), creates one
+     disposable Job per measurement (engine × version × model × card config),
+     reads the result from the pod log and writes it to S3;
+  5. restarts bob's Ollama, whatever happens (finally; and on bob's side, a
+     2 h timer restarts it even if this pod dies).
+
+During the window, the Kuma monitor « Ollama (bob) » is paused: the bench
+stops Ollama on purpose, it is not an outage (uptime-kuma-api, installed by
+pip when the pod starts).
+
+After a night of measurements, two more outputs:
+  - a summary over ntfy (topic BANC_NTFY_URL, token from the Secret
+    banc-ntfy, optional): one line per measured model;
+  - the public file BANC_PUBLIC_R2, which the site serves (labodeludo.dev/banc/)
+    and the /banc/ page reads in the browser. Only allowed fields, checked
+    values, nothing from the models' answers. Read back like a visitor
+    after the upload; a failure turns monitor 87 red.
+
+`python3 veille.py --plan` tells what would be measured, without writing or
+starting anything. `python3 veille.py --publier` only republishes the public
+file from index.json. Standard library + aws CLI + ssh (alpine).
+
+What the owner reads stays in French on purpose: the Kuma push message
+(SUMMARY, LAGS, and the exceptions that can end up in it), the ntfy title and
+body, and every value written to S3 or to the public file.
+"""
+import base64
+import datetime as dt
+import hashlib
+import json
+import os
+import re
+import signal
+import ssl
+import subprocess
+import sys
+import time
+import urllib.error
+import urllib.parse
+import urllib.request
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+NS = "banc-modeles"
+BUCKET = os.environ.get("BANC_BUCKET", "")
+SSH_TARGET = os.environ.get("BANC_SSH", "ludorl82@bob.tptpt.in")
+PLAN_ONLY = "--plan" in sys.argv
+PUBLISH_ONLY = "--publier" in sys.argv
+SUMMARY = ["rien de neuf"]
+LAGS = []                  # an engine the bench can no longer keep up with
+MONITOR_MUTED = [False]    # resuming the Kuma monitor failed
+NOW = dt.datetime.now(dt.timezone.utc)
+START = time.time()
+
+with open(os.path.join(HERE, "catalogue.json")) as f:
+    CATALOG = json.load(f)
+LIMITS = CATALOG["limites"]
+
+
+def log(msg):
+    print(f"[veille {time.time() - START:7.1f}s] {msg}", flush=True)
+
+
+def get_json(url, headers=None, timeout=30):
+    req = urllib.request.Request(url, headers={"User-Agent": "banc-modeles", **(headers or {})})
+    with urllib.request.urlopen(req, timeout=timeout) as r:
+        return json.loads(r.read())
+
+
+# --------------------------------------------------------------------------
+# S3 (through the aws CLI: no boto3 in alpine)
+# --------------------------------------------------------------------------
+
+def s3_read(key, default):
+    if not BUCKET:
+        return default
+    p = subprocess.run(["aws", "s3", "cp", f"s3://{BUCKET}/{key}", "-"], capture_output=True, text=True)
+    if p.returncode != 0:
+        if "Not Found" in p.stderr or "NoSuchKey" in p.stderr or "404" in p.stderr:
+            return default
+        raise RuntimeError(f"lecture s3://{BUCKET}/{key} : {p.stderr.strip()}")
+    return json.loads(p.stdout)
+
+
+def s3_write(key, obj):
+    if PLAN_ONLY or not BUCKET:
+        return
+    subprocess.run(["aws", "s3", "cp", "-", f"s3://{BUCKET}/{key}", "--content-type", "application/json"],
+                   input=json.dumps(obj, ensure_ascii=False, indent=1), text=True, check=True)
+
+
+# --------------------------------------------------------------------------
+# Watch: engine versions, images, recent models
+# --------------------------------------------------------------------------
+
+def image_exists(image):
+    """HEAD of the manifest, anonymous token. A llama.cpp build without a CUDA
+    image (it comes out a few minutes after the release, sometimes never) is
+    skipped."""
+    repo, tag = image.rsplit(":", 1)
+    registry, path = repo.split("/", 1)
+    if registry == "docker.io":
+        token = get_json(f"https://auth.docker.io/token?service=registry.docker.io&scope=repository:{path}:pull")["token"]
+        registry = "registry-1.docker.io"
+    else:
+        token = get_json(f"https://{registry}/token?scope=repository:{path}:pull")["token"]
+    req = urllib.request.Request(f"https://{registry}/v2/{path}/manifests/{tag}", method="HEAD", headers={
+        "Authorization": f"Bearer {token}",
+        "Accept": "application/vnd.oci.image.index.v1+json, application/vnd.docker.distribution.manifest.list.v2+json, "
+                  "application/vnd.docker.distribution.manifest.v2+json"})
+    try:
+        with urllib.request.urlopen(req, timeout=30):
+            return True
+    except urllib.error.HTTPError as e:
+        if e.code == 404:
+            return False
+        raise
+
+
+def version_to_measure(engine, state):
+    """The version under test: the latest published one that has an image, or
+    the one already measured as long as the engine's interval has not passed."""
+    conf = CATALOG["moteurs"][engine]
+    previous = state.get("moteurs", {}).get(engine)
+    if previous and conf.get("intervalle_jours"):
+        age = NOW - dt.datetime.fromisoformat(previous["date"])
+        if age < dt.timedelta(days=conf["intervalle_jours"]):
+            return previous["version"]
+    if engine == "ollama":
+        candidates = [get_json(f"https://api.github.com/repos/{conf['depot']}/releases/latest")["tag_name"].lstrip("v")]
+    else:
+        # llama.cpp publishes its bNNNNN builds as prereleases, dozens a day,
+        # and only turns one into an image now and then: looking at 15
+        # versions, the bench no longer found any (2026-12-14 to 17) and kept
+        # the old one. 100 is the maximum for one page of the API.
+        candidates = [r["tag_name"] for r in get_json(f"https://api.github.com/repos/{conf['depot']}/releases?per_page=100")
+                      if r["tag_name"].startswith("b")]
+    for v in candidates:
+        if image_exists(conf["image"].format(version=v)):
+            return v
+    log(f"{engine}: no image for {candidates[:3]}…, keeping {previous and previous['version']}")
+    # Keeping the old one for a night or two is normal; more than a week
+    # behind is not, and nobody reads the log of a green night.
+    if previous and conf.get("intervalle_jours") and age > dt.timedelta(days=2 * conf["intervalle_jours"]):
+        LAGS.append(f"{engine} pas mesuré depuis {age.days} jours, aucune image trouvée")
+    return previous and previous["version"]
+
+
+def discoveries(state):
+    """Recent GGUF models from the followed authors, under the maximum size."""
+    d = CATALOG["decouverte"]
+    seen = state.get("decouverts", {})
+    excluded = [re.compile(x) for x in d.get("exclure", [])]
+    found = []
+    for author in d["auteurs"]:
+        q = urllib.parse.urlencode([("author", author), ("sort", "createdAt"), ("direction", "-1"), ("limit", "30"),
+                                    ("filter", "gguf"), ("expand[]", "gguf"), ("expand[]", "createdAt"),
+                                    ("expand[]", "downloads"), ("expand[]", "pipeline_tag")])
+        for m in get_json(f"https://huggingface.co/api/models?{q}"):
+            created = dt.datetime.fromisoformat(m["createdAt"].replace("Z", "+00:00"))
+            params = (m.get("gguf") or {}).get("total") or 0
+            if (m["id"] in seen or any(x.search(m["id"]) for x in excluded)
+                    or NOW - created > dt.timedelta(days=d["age_max_jours"])
+                    or not 0 < params <= d["params_max_milliards"] * 1e9
+                    or m.get("downloads", 0) < d["telechargements_min"]
+                    # The bench measures chat models: a text-to-image GGUF
+                    # (MOSS-Image, 2026-11-04), a speech recognition or an
+                    # embeddings model has nothing to answer. No tag at all:
+                    # try it, the prod Qwen3.8-27B has none.
+                    or (m.get("pipeline_tag") or None) not in CHAT_TASKS):
+                continue
+            found.append({"id": "hf-" + m["id"].split("/")[-1].lower().removesuffix("-gguf"),
+                          "llamacpp": f"{m['id']}:{'|'.join(d['quants'])}", "decouvert": m["id"],
+                          "note": f"découvert sur Hugging Face, {params / 1e9:.1f} G paramètres, "
+                                  f"{(m.get('gguf') or {}).get('architecture', '?')}"})
+    found.sort(key=lambda m: m["decouvert"])
+    return found[:d["par_nuit"]]
+
+
+CHAT_TASKS = {None, "text-generation", "image-text-to-text", "any-to-any"}
+
+
+def make_plan(state):
+    versions = {m: version_to_measure(m, state) for m in CATALOG["moteurs"]}
+    new_models = discoveries(state)
+    measured = state.get("mesures", {})
+    plan = []
+    for model in new_models + CATALOG["modeles"]:
+        for engine, version in versions.items():
+            if not version or engine not in model:
+                continue
+            for config in CATALOG["configs"]:
+                # A model's « configs »: the ones it can fit on (qwen4,
+                # 24.7 GB of weights, has no business on a single 3060).
+                if "configs" in model and config["id"] not in model["configs"]:
+                    continue
+                key = f"{engine}|{version}|{model['id']}|{config['id']}"
+                if key in measured:
+                    continue
+                # A non-reference model is measured once per engine, not on
+                # every new version: the reference models are the ones that
+                # tell how the engines evolve.
+                if not model.get("reference") and any(
+                        k.startswith(f"{engine}|") and k.endswith(f"|{model['id']}|{config['id']}") for k in measured):
+                    continue
+                plan.append({"cle": key, "moteur": engine, "version": version, "modele": model, "config": config,
+                             "image": CATALOG["moteurs"][engine]["image"].format(version=version)})
+    return versions, plan[:LIMITS["mesures_par_nuit"]]
+
+
+# --------------------------------------------------------------------------
+# Kubernetes (REST API, token of the ServiceAccount banc-veille)
+# --------------------------------------------------------------------------
+
+SA = "/var/run/secrets/kubernetes.io/serviceaccount"
+OUT_OF_MEMORY = re.compile(r"failed to allocate|unable to allocate|out of memory|cudaMalloc failed", re.I)
+# The engine does not know this model: nothing to measure, on any config, with
+# this version. « unknown model architecture: 'moss_image' » (llama.cpp
+# b11977, 2026-11-04: it dies in 0.2 s, before opening its port).
+UNSUPPORTED = re.compile(r"unknown model architecture|unknown architecture|unsupported model architecture", re.I)
+
+
+def k8s(method, path, body=None, raw=False):
+    with open(f"{SA}/token") as f:
+        token = f.read()
+    req = urllib.request.Request(f"https://kubernetes.default.svc{path}", method=method,
+                                 data=json.dumps(body).encode() if body is not None else None,
+                                 headers={"Authorization": f"Bearer {token}", "Content-Type": "application/json"})
+    with urllib.request.urlopen(req, timeout=60, context=ssl.create_default_context(cafile=f"{SA}/ca.crt")) as r:
+        data = r.read()
+    return data.decode("utf-8", "replace") if raw else json.loads(data)
+
+
+def manifest(name, item, mode, file=None):
+    engine, config = item["moteur"], item["config"]
+    params = dict(CATALOG["mesure"],
+                  taille_max_go=item["modele"].get("taille_max_go", LIMITS["taille_max_go"]))
+    gpu = mode == "mesure"
+    cards = config["cartes"] if gpu else "void"
+    url = "http://127.0.0.1:11434" if engine == "ollama" else "http://127.0.0.1:8080"
+    if engine == "ollama":
+        server = {"env": [{"name": "OLLAMA_HOST", "value": "127.0.0.1:11434"},
+                          {"name": "OLLAMA_MODELS", "value": "/cache/ollama"},
+                          {"name": "OLLAMA_KEEP_ALIVE", "value": "-1"},
+                          {"name": "OLLAMA_CONTEXT_LENGTH", "value": str(params["contexte"])}]}
+    else:
+        server = {"args": ["-m", f"/cache/{file}", "-ngl", "999", "-c", str(params["contexte"]),
+                           "--host", "127.0.0.1", "--port", "8080", "--jinja",
+                           *item["modele"].get("args_llamacpp", [])], "env": []}
+    server.update(name="serveur", image=item["image"], restartPolicy="Always",
+                  volumeMounts=[{"name": "cache", "mountPath": "/cache"}],
+                  resources={"requests": {"cpu": "1", "memory": "4Gi"}})
+    server["env"].append({"name": "NVIDIA_VISIBLE_DEVICES", "value": cards})
+    bench = {"name": "banc", "image": "python:3.13-slim", "command": ["python3", "-u", "/banc/banc.py"],
+             "env": [{"name": k, "value": v} for k, v in {
+                 "BANC_MODE": mode, "BANC_MOTEUR": engine, "BANC_URL": url,
+                 "BANC_SOURCE": item["modele"][engine], "BANC_PARAMS": json.dumps(params),
+                 # Every card for nvidia-smi: the bench reads the video memory
+                 # of each one, it allocates none.
+                 "NVIDIA_VISIBLE_DEVICES": "all" if gpu else "void"}.items()],
+             "volumeMounts": [{"name": "cache", "mountPath": "/cache"},
+                              {"name": "scripts", "mountPath": "/banc", "readOnly": True}],
+             "resources": {"requests": {"cpu": "100m", "memory": "128Mi"}}}
+    spec = {"nodeSelector": {"kubernetes.io/hostname": "bob"}, "restartPolicy": "Never",
+            # llama.cpp has nothing to download itself: the bench does it.
+            "initContainers": [] if (mode == "prefetch" and engine == "llamacpp") else [server],
+            "containers": [bench],
+            "volumes": [{"name": "cache", "hostPath": {"path": "/var/lib/banc-modeles", "type": "DirectoryOrCreate"}},
+                        {"name": "scripts", "configMap": {"name": "banc-scripts"}}]}
+    if gpu:
+        spec["runtimeClassName"] = "nvidia-cdi"
+    deadline = LIMITS["minutes_par_mesure"] * 60 if gpu else 3 * 3600
+    return {"apiVersion": "batch/v1", "kind": "Job",
+            "metadata": {"name": name, "namespace": NS, "labels": {"app": "banc-modeles", "banc/mode": mode}},
+            "spec": {"backoffLimit": 0, "activeDeadlineSeconds": deadline, "ttlSecondsAfterFinished": 172800,
+                     "template": {"metadata": {"labels": {"app": "banc-modeles"}}, "spec": spec}}}
+
+
+def run_job(item, mode, file=None):
+    """Creates the Job, waits for it to end, returns the BANC-RESULTAT dict (or a failure)."""
+    digest = hashlib.sha1(f"{item['cle']}|{mode}|{time.time()}".encode()).hexdigest()[:8]
+    name = f"banc-{mode[:4]}-{NOW:%m%d}-{digest}"
+    k8s("POST", f"/apis/batch/v1/namespaces/{NS}/jobs", manifest(name, item, mode, file))
+    log(f"{name}: {mode} {item['cle']}")
+    while True:
+        time.sleep(10)
+        st = k8s("GET", f"/apis/batch/v1/namespaces/{NS}/jobs/{name}").get("status", {})
+        if st.get("succeeded") or st.get("failed"):
+            break
+    pods = k8s("GET", f"/api/v1/namespaces/{NS}/pods?labelSelector=job-name%3D{name}")["items"]
+    out = None
+    for pod in pods:
+        try:
+            pod_log = k8s("GET", f"/api/v1/namespaces/{NS}/pods/{pod['metadata']['name']}/log?container=banc", raw=True)
+        except urllib.error.HTTPError:
+            continue
+        for line in pod_log.splitlines():
+            if line.startswith("BANC-RESULTAT "):
+                out = json.loads(line[len("BANC-RESULTAT "):])
+        # A server stuck in a restart loop shows up here. Out of memory in
+        # its log = the model does not fit on these cards: a result, not a
+        # bench failure.
+        for c in pod.get("status", {}).get("initContainerStatuses", []):
+            if out is not None and c["name"] == "serveur":
+                out["redemarrages_serveur"] = c.get("restartCount", 0)
+                if out.get("statut") == "echec" and c.get("restartCount"):
+                    try:
+                        previous = k8s("GET", f"/api/v1/namespaces/{NS}/pods/{pod['metadata']['name']}"
+                                              "/log?container=serveur&previous=true", raw=True)
+                    except urllib.error.HTTPError:
+                        previous = ""
+                    oom = [l for l in previous.splitlines() if OUT_OF_MEMORY.search(l)]
+                    unknown = [l for l in previous.splitlines() if UNSUPPORTED.search(l)]
+                    if unknown:
+                        out["statut"] = "non_supporte"
+                        out["erreurs"] = out.get("erreurs", []) + [unknown[-1].strip()[:300]]
+                    elif oom:
+                        out["statut"] = "ne_rentre_pas"
+                        out["erreurs"] = out.get("erreurs", []) + [oom[-1].strip()[:300]]
+    return out or {"statut": "echec", "erreurs": [f"pas de BANC-RESULTAT dans {name} ({st})"]}
+
+
+def ssh_bob(action):
+    p = subprocess.run(["ssh", "-i", "/etc/banc-ssh/id_ed25519", "-o", "BatchMode=yes",
+                        "-o", "UserKnownHostsFile=/etc/banc-hotes/known_hosts", "-o", "StrictHostKeyChecking=yes",
+                        "-o", "ConnectTimeout=15", SSH_TARGET, action],
+                       capture_output=True, text=True, timeout=900)
+    log(f"bob {action} (code {p.returncode}): {p.stdout.strip()} {p.stderr.strip()}")
+    if p.returncode != 0:
+        raise RuntimeError(f"ssh bob {action} : code {p.returncode}")
+    return p.stdout.strip()
+
+
+# THE NIGHT LEASE (2026-12-09). The night session (nixos-iac
+# scripts/night/bob-lease.sh) puts a lease on bob while it uses its Ollama;
+# `banc-ctl pause` then refuses to stop it (code 3). We wait for the lease to
+# drop BEFORE pausing the Kuma monitor: during the wait, Ollama serves the
+# night and stays monitored. Past BANC_ATTENTE_BAIL_MIN, the window is
+# abandoned: the job turns red and says so, nothing is stopped.
+def wait_for_lease(minutes=None, step=300):
+    minutes = int(os.environ.get("BANC_ATTENTE_BAIL_MIN", "60")) if minutes is None else minutes
+    deadline = time.time() + minutes * 60
+    while True:
+        status = ssh_bob("etat")
+        lease = next((l.split(":", 1)[1].strip() for l in status.splitlines() if l.startswith("bail:")), "libre")
+        if lease == "libre":
+            return
+        if time.time() >= deadline:
+            raise RuntimeError(f"bob occupé par la nuit ({lease}) depuis {minutes} min : fenêtre abandonnée")
+        log(f"bob busy with the night ({lease}): trying again in {step // 60} min")
+        time.sleep(step)
+
+
+# --------------------------------------------------------------------------
+
+def summarize(s3_key, item, r):
+    perf = r.get("perf") or {}
+    return {"cle": item["cle"], "fichier": s3_key, "date": NOW.isoformat(timespec="seconds"),
+            "moteur": item["moteur"], "version": item["version"], "modele": item["modele"]["id"],
+            "config": item["config"]["id"], "statut": r.get("statut"), "quant": r.get("quant"),
+            "taille_go": r.get("taille_go"),
+            "part_gpu": r.get("part_gpu"), "decode_jps": perf.get("decode_jps"),
+            "prefill_jps": perf.get("prefill_jps"), "ttft_court_s": perf.get("ttft_court_s"),
+            "chargement_s": r.get("chargement_s"), "vram_pic_total_mio": (r.get("vram") or {}).get("pic_total_mio"),
+            "qualite": {k: f"{v['score']}/{v['sur']}" for k, v in (r.get("qualite") or {}).items() if "score" in v}}
+
+
+def record(state, index, item, r, start_vram=None):
+    s3_key = f"resultats/{NOW:%Y/%m/%d}/{item['cle'].replace('|', '_').replace('/', '-')}.json"
+    full = {"schema": 1, "date": NOW.isoformat(timespec="seconds"), "moteur": item["moteur"],
+            "version": item["version"], "image": item["image"], "modele": item["modele"],
+            "config": item["config"], "vram_depart": start_vram, **r}
+    s3_write(s3_key, full)
+    state.setdefault("mesures", {})[item["cle"]] = s3_key
+    index.append(summarize(s3_key, item, r))
+    s3_write("etat.json", state)
+    s3_write("index.json", index)
+
+
+def main():
+    if PUBLISH_ONLY:
+        return 0 if publish(s3_read("index.json", [])) else 1
+    state = s3_read("etat.json", {})
+    versions, plan = make_plan(state)
+    log(f"versions under test: {versions}")
+    if not plan:
+        log("nothing new: bob is not touched")
+        return 0
+    for item in plan:
+        log(f"planned: {item['cle']}")
+    if PLAN_ONLY:
+        return 0
+    index = s3_read("index.json", [])
+    for engine, version in versions.items():
+        if version:
+            old = state.get("moteurs", {}).get(engine, {})
+            if old.get("version") != version:
+                state.setdefault("moteurs", {})[engine] = {"version": version, "date": NOW.isoformat()}
+
+    # 1. Downloads, without a GPU, once per (engine, source).
+    prefetched, ready = {}, []
+    for item in plan:
+        source = (item["moteur"], item["modele"][item["moteur"]])
+        if source not in prefetched:
+            prefetched[source] = run_job(item, "prefetch")
+        pre = prefetched[source]
+        if pre.get("statut") == "ok":
+            ready.append((item, pre.get("fichier"), pre.get("taille_go"), pre.get("quant")))
+        elif pre.get("statut") in ("trop_gros", "introuvable"):
+            record(state, index, item, pre)              # final answer, no retry
+        else:
+            log(f"download failed, retrying next night: {item['cle']} {pre}")
+    for item in plan:
+        if item["modele"].get("decouvert"):
+            state.setdefault("decouverts", {})[item["modele"]["decouvert"]] = NOW.isoformat()
+    s3_write("etat.json", state)
+    if not ready:
+        SUMMARY[0] = "aucun téléchargement réussi"
+        return 1
+
+    # 2. The window: bob's Ollama paused, the measurements, the resume.
+    failures = 0
+    rejected = {}       # (engine, version, model) → non_supporte result
+    wait_for_lease()
+    kuma_monitor(pause=True)
+    try:
+        start_vram = ssh_bob("pause")
+        paused_at = time.time()
+        try:
+            for item, file, size, quant in ready:
+                # The window counts from the pause: downloads take nothing
+                # away from the chat, so they do not eat into the window.
+                if time.time() - paused_at > LIMITS["fenetre_minutes"] * 60:
+                    log(f"window elapsed, postponed: {item['cle']}")
+                    continue
+                rejection = rejected.get((item["moteur"], item["version"], item["modele"]["id"]))
+                if rejection:
+                    # Same file, same engine: the other cards change nothing.
+                    # No GPU for nothing.
+                    log(f"{item['cle']}: unsupported (seen on {rejection['config_vue']}), skipped")
+                    record(state, index, item, {k: v for k, v in rejection.items() if k != "vram"}, start_vram)
+                    continue
+                r = run_job(item, "mesure", file)
+                r.setdefault("taille_go", size)
+                r.setdefault("quant", quant)
+                failures += r.get("statut") == "echec"
+                if r.get("statut") == "non_supporte":
+                    rejected[(item["moteur"], item["version"], item["modele"]["id"])] = dict(
+                        r, config_vue=item["config"]["id"])
+                log(f"{item['cle']}: {json.dumps(summarize('', item, r), ensure_ascii=False)}")
+                record(state, index, item, r, start_vram)
+        finally:
+            ssh_bob("reprise")
+    finally:
+        # After « reprise », which returns once the 27B is loaded: the
+        # monitor resumes on an Ollama that answers.
+        MONITOR_MUTED[0] = not kuma_monitor(pause=False)
+    SUMMARY[0] = f"{len(ready)} mesures, {failures} en échec"
+    if rejected:
+        SUMMARY[0] += f", {len(rejected)} modèle(s) non pris en charge"
+    night = [r for r in index if r.get("date") == NOW.isoformat(timespec="seconds")]
+    ntfy_summary(night)
+    if not publish(index):
+        SUMMARY[0] += " ; fichier public NON publié"
+        return 1
+    return 1 if failures else 0
+
+
+# --------------------------------------------------------------------------
+# The outputs: the ntfy summary and the public file
+# --------------------------------------------------------------------------
+
+# « non_supporte » stays out of the public file: a model the engine cannot
+# read says nothing about the engine or the cards (the /banc/ page does not
+# know it either). It stays in index.json and in the ntfy summary.
+STATUSES = {"ok", "ne_rentre_pas", "trop_gros", "echec", "introuvable"}
+NAME_OK = re.compile(r"^[a-z0-9][a-z0-9._-]{0,80}$")
+VERSION_OK = re.compile(r"^[0-9a-z][0-9a-z.]{0,30}$")
+QUANT_OK = re.compile(r"^[A-Za-z0-9_]{1,20}$")
+SCORE_OK = re.compile(r"^\d{1,3}/\d{1,3}$")
+NUMBERS = ("taille_go", "part_gpu", "decode_jps", "prefill_jps", "ttft_court_s", "chargement_s",
+           "vram_pic_total_mio")
+ENGINE_LABELS = {"llamacpp": "llama.cpp", "ollama": "Ollama"}
+SUITE_LABELS = {"base": "base", "outils-ha": "outils", "quebecois": "québécois"}
+STATUS_LABELS = {"ne_rentre_pas": "n'entre pas", "trop_gros": "trop gros", "echec": "échec",
+                 "introuvable": "introuvable", "non_supporte": "non pris en charge par le moteur"}
+
+
+def is_excluded(model_id):
+    """A test model (ggml-org « spec-for-testing ») is not a result."""
+    return any(re.search(x, model_id) for x in CATALOG["decouverte"].get("exclure", []))
+
+
+def public_row(r):
+    """One index.json row → one public row, or None. Allowlist of fields,
+    every value checked: an unexpected value drops the row, never goes
+    through as is (a model's name comes from Hugging Face)."""
+    model = str(r.get("modele", "")).removeprefix("hf-")
+    if (r.get("moteur") not in ENGINE_LABELS or r.get("statut") not in STATUSES
+            or r.get("config") not in {c["id"] for c in CATALOG["configs"]}
+            or not NAME_OK.match(model) or is_excluded(r.get("modele", ""))
+            or not VERSION_OK.match(str(r.get("version", "")))
+            or not re.match(r"^\d{4}-\d{2}-\d{2}T", str(r.get("date", "")))):
+        return None
+    out = {"date": r["date"][:10], "moteur": r["moteur"], "version": r["version"], "modele": model,
+           "config": r["config"], "statut": r["statut"]}
+    if r.get("quant") and QUANT_OK.match(str(r["quant"])):
+        out["quant"] = r["quant"]
+    for k in NUMBERS:
+        v = r.get(k)
+        if isinstance(v, (int, float)) and not isinstance(v, bool) and 0 <= v < 1e7:
+            out[k] = v
+    out["qualite"] = {k: v for k, v in (r.get("qualite") or {}).items()
+                      if k in ("base", "outils-ha", "quebecois") and SCORE_OK.match(str(v))}
+    return out
+
+
+def upload_r2(body):
+    """Drops the file into the R2 bucket served by the Worker labodeludo-live
+    (cloudflare-iac). It is the only target since 2026-12-19: the site is
+    on Cloudflare Pages, which takes no file dropped beside it, and the S3
+    copy was stopped. Without the R2 key (Secret banc-modeles-r2), the upload
+    is a failure: nothing else would publish the file."""
+    target = os.environ.get("BANC_PUBLIC_R2")
+    key, secret, endpoint = (os.environ.get(k) for k in ("R2_ACCESS_KEY_ID", "R2_SECRET_ACCESS_KEY", "R2_ENDPOINT"))
+    if not (key and secret and endpoint):
+        log("public file: R2 key missing (Secret banc-modeles-r2), nothing published")
+        return False
+    # The R2 key replaces the AWS key for this call only. The two checksum
+    # settings: recent aws CLI versions add one by default, which R2 does
+    # not always accept.
+    env = dict(os.environ, AWS_ACCESS_KEY_ID=key, AWS_SECRET_ACCESS_KEY=secret,
+               AWS_REGION="auto", AWS_DEFAULT_REGION="auto",
+               AWS_REQUEST_CHECKSUM_CALCULATION="when_required",
+               AWS_RESPONSE_CHECKSUM_VALIDATION="when_required")
+    p = subprocess.run(["aws", "s3", "cp", "-", target, "--endpoint-url", endpoint,
+                        "--content-type", "application/json", "--only-show-errors"],
+                       input=body, text=True, capture_output=True, env=env)
+    if p.returncode != 0:
+        log(f"public file: upload to R2 failed: {p.stderr.strip()}")
+        return False
+    return True
+
+
+def publish(index):
+    """Writes the public file to R2, then reads it back like a visitor.
+    Returns False if either fails (monitor 87 turns red). Without
+    BANC_PUBLIC_R2, does nothing and returns True."""
+    target, url = os.environ.get("BANC_PUBLIC_R2"), os.environ.get("BANC_PUBLIC_URL")
+    if not target or PLAN_ONLY:
+        return True
+    rows = [x for x in (public_row(r) for r in index) if x]
+    generated = dt.datetime.now(dt.timezone.utc).isoformat(timespec="seconds")
+    public = {"schema": 1, "genere": generated,
+              "configs": {c["id"]: c["libelle"] for c in CATALOG["configs"]},
+              "tests": {"base": "test-base.json", "outils-ha": "test-outils-ha.json",
+                        "quebecois": "test-quebecois.json"},
+              "mesures": rows}
+    body = json.dumps(public, ensure_ascii=False)
+    if not upload_r2(body):
+        return False
+    if url:
+        try:
+            served = get_json(f"{url}?v={int(time.time())}").get("genere")
+        except (OSError, ValueError) as e:
+            served = f"unreadable ({e})"
+        if served != generated:
+            log(f"public file: sent {generated}, the site serves {served}")
+            return False
+    log(f"public file: {len(rows)} rows out of {len(index)}, {generated}")
+    return True
+
+
+def ntfy_summary(night):
+    """The night's summary on Ludo's phone: one line per model. Only on
+    nights with measurements; a failed send is not a bench failure (Kuma
+    is what says whether the bench ran)."""
+    url, token = os.environ.get("BANC_NTFY_URL"), os.environ.get("BANC_NTFY_TOKEN")
+    if not night or PLAN_ONLY:
+        return
+    groups = {}
+    for r in night:
+        if is_excluded(r.get("modele", "")):
+            continue
+        key = (r["modele"].removeprefix("hf-"), ENGINE_LABELS.get(r["moteur"], r["moteur"]), r["version"])
+        groups.setdefault(key, []).append(r)
+    lines = []
+    for (model, engine, version), rs in groups.items():
+        parts = []
+        for r in sorted(rs, key=lambda r: r["config"]):
+            cards = "1 carte" if r["config"].startswith("1x") else "3 cartes"
+            if r.get("statut") == "ok":
+                q = r.get("qualite") or {}
+                parts.append(f"{cards} {str(r.get('decode_jps')).replace('.', ',')} j/s" + "".join(
+                    f", {label} {q[k]}" for k, label in SUITE_LABELS.items() if k in q))
+            else:
+                parts.append(f"{cards} : {STATUS_LABELS.get(r.get('statut'), r.get('statut'))}")
+        lines.append(f"{model} ({engine} {version}) : " + " ; ".join(parts))
+    if not lines:
+        return
+    title = f"Banc d'essai : {len(lines)} modèle{'s' if len(lines) > 1 else ''} cette nuit"
+    body = "\n".join(lines)
+    if not url or not token:
+        log(f"ntfy (no token): {title} | {body}")
+        return
+    req = urllib.request.Request(url, data=body.encode(), method="POST", headers={
+        "Authorization": f"Bearer {token}", # An HTTP header is latin-1: ntfy decodes RFC 2047.
+        "X-Title": "=?UTF-8?B?" + base64.b64encode(title.encode()).decode() + "?=",
+        "X-Tags": "test_tube", "X-Priority": "low", "X-Click": "https://labodeludo.dev/banc/"})
+    try:
+        urllib.request.urlopen(req, timeout=15).read()
+        log(f"ntfy: {title}")
+    except OSError as e:
+        log(f"ntfy failed (exit code unaffected): {e}")
+
+
+def kuma_monitor(pause):
+    """Pauses (or resumes) the Kuma monitor of Ollama on bob (BANC_KUMA_SONDE).
+    A failed pause does not block the bench: at worst, a false alert. A
+    failed resume would leave the monitor muted without anyone noticing: it
+    turns monitor 87 red at night (MONITOR_MUTED). Returns True if all is well."""
+    monitor = os.environ.get("BANC_KUMA_SONDE")
+    if not monitor or PLAN_ONLY:
+        return True
+    action = "pause" if pause else "resume"
+    try:
+        from uptime_kuma_api import UptimeKumaApi
+    except ImportError:
+        log(f"uptime-kuma-api missing: no {action} of Kuma monitor {monitor}")
+        return True        # same process: without the library, nothing was paused
+    if not os.environ.get("KUMA_PASS"):
+        log(f"Secret banc-kuma missing: no {action} of Kuma monitor {monitor}")
+        return True
+    url = os.environ.get("BANC_KUMA_URL", "http://uptime-kuma.kuma.svc")
+    for attempt in range(1, 7):
+        try:
+            api = UptimeKumaApi(url, timeout=30)    # socket.io handshake is slow at times
+            try:
+                api.login(os.environ["KUMA_USER"], os.environ["KUMA_PASS"])
+                (api.pause_monitor if pause else api.resume_monitor)(int(monitor))
+            finally:
+                api.disconnect()
+            log(f"Kuma monitor {monitor}: {action} done")
+            return True
+        except Exception as e:      # noqa: BLE001 — socket.io raises anything
+            log(f"Kuma monitor {monitor}, {action}, attempt {attempt}: {e}")
+            time.sleep(5)
+    return False
+
+
+def push_kuma(code, message):
+    """One beat per night to Kuma (monitor 87 « banc-modeles », 26 h):
+    green even with nothing new, red on a failure; and a missing beat
+    (Cronicle stopped, event disabled) turns it red on its own."""
+    url = os.environ.get("BANC_KUMA_PUSH")
+    if not url or PLAN_ONLY:
+        return
+    q = urllib.parse.urlencode({"status": "up" if code == 0 else "down", "msg": message[:200]})
+    try:
+        urllib.request.urlopen(f"{url}?{q}", timeout=10).read()
+    except OSError as e:
+        log(f"Kuma push failed (exit code unaffected): {e}")
+
+
+if __name__ == "__main__":
+    # activeDeadlineSeconds or a « delete job » send SIGTERM: we turn it into
+    # a normal exit so the finally blocks (bob's resume, Kuma monitor) run.
+    signal.signal(signal.SIGTERM, lambda *_: sys.exit(143))
+    try:
+        code = main()
+        if MONITOR_MUTED[0]:
+            code, SUMMARY[0] = 1, SUMMARY[0] + " ; sonde Kuma Ollama (bob) restée EN PAUSE"
+        if LAGS:
+            code, SUMMARY[0] = 1, SUMMARY[0] + " ; " + " ; ".join(LAGS)
+        push_kuma(code, SUMMARY[0])
+    except BaseException as e:
+        push_kuma(1, f"plantage : {e!r}" + (" ; sonde Kuma restée EN PAUSE" if MONITOR_MUTED[0] else ""))
+        raise
+    sys.exit(code)

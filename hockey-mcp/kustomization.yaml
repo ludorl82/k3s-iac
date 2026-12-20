@@ -1,0 +1,39 @@
+# hockey-mcp — the lab's first MCP server: the seven Canadian NHL teams'
+# schedule, live score with scorers, results, standings and player stats, for
+# the Claude app (voice mode), Bob (Home Assistant) and the office observer.
+# 
+#
+# PUBLIC, without Cloudflare Access: https://hockey.tptpt.net/mcp. The data is
+# the NHL's own public API (no key), the server holds no secret and only
+# reads, and a remote MCP connector is dialled from Anthropic's cloud, which
+# an Access login page would stop. Declared as an exception in access-audit/.
+# The tunnel route and DNS record live in cloudflare-iac (tunnels.tf,
+# dns-tptpt-net.tf).
+#
+# Stock python image, stdlib only: nothing to build, nothing installed at
+# start, so a DNS hiccup at pod start cannot leave it half-installed.
+#
+# The code is PUBLIC, in its own repo: github.com/ludorl82/mcp-servers
+# (hockey/). This directory only pins a commit of it and adds what is ours:
+# the namespace and the Argo CD annotation.
+# To ship a change: merge it there, then bump ?ref= here.
+#
+# The ConfigMap keeps its hash suffix on purpose: a change to server.py
+# renames it, which changes the pod template, which rolls the Deployment.
+# The previous one is left behind (the app does not prune); IgnoreExtraneous
+# keeps it from marking the app OutOfSync. Delete it by hand when convenient.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+
+namespace: hockey-mcp
+
+resources:
+  - namespace.yaml
+  - https://github.com/ludorl82/mcp-servers//hockey?ref=993d9e3bf2cea26bb4457eca735fbf8b7b29ad8b
+
+patches:
+  - target: { kind: ConfigMap }
+    patch: |-
+      - op: add
+        path: /metadata/annotations
+        value: { argocd.argoproj.io/compare-options: IgnoreExtraneous }

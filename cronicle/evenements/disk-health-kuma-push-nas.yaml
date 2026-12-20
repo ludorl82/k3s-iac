@@ -1,0 +1,29 @@
+# Cronicle event. THE SOURCE IS HERE: a change made in Cronicle's UI
+# without going through this file is drift, reported every day by
+# « Cronicle Drift Check » (cronicle/cronicle-iac.py). See cronicle/README.md.
+id: emrw66h4s4k
+title: "Disk Health Kuma Push (NAS)"
+category: "Runs elsewhere"
+enabled: 0
+timing: false
+timezone: "America/Toronto"
+target: main
+plugin: shellplug
+timeout: 0
+max_children: 0
+notes: |-
+  PLACEHOLDER -- does not run from Cronicle. Inventory only.
+
+  Actually runs: the NAS (QNAP) crontab, 0 * * * *
+    /share/CACHEDEV1_DATA/scripts/disk_health_kuma_push.sh
+  Alerts: Kuma push monitor 12 (disk health of the NAS).
+  The script pins `curl --resolve kuma.tptpt.in:443:10.10.10.7` -- a defensive
+  leftover from the 2026-07-06 DNS migration, harmless, left in place.
+
+  Do NOT enable without removing the QNAP crontab line first.
+params:
+  script: |-
+    #!/bin/sh
+    echo "Placeholder only -- actual schedule: 0 * * * * /share/CACHEDEV1_DATA/scripts/disk_health_kuma_push.sh (QNAP crontab)"
+  annotate: 1
+  json: 0

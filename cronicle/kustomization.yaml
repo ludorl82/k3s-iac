@@ -1,0 +1,66 @@
+# Kustomize (since 2026-12-11) so that the Cronicle events live as real
+# files: evenements/*.yaml + categories.yaml + cronicle-iac.py make up the
+# `cronicle-iac` ConfigMap, mounted in the pod at /iac. FIXED name (no suffix):
+# a ConfigMap mounted without subPath updates in place, without restarting
+# Cronicle. Adding an event = adding its file here;
+# `cronicle-iac.py check-kustomization` checks it.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+
+resources:
+  - namespace.yaml
+  - rbac.yaml
+  - config-configmap.yaml
+  - known-hosts-configmap.yaml
+  - deployment.yaml
+  - ingressroute.yaml
+
+configMapGenerator:
+  - name: cronicle-iac
+    namespace: cronicle
+    files:
+      - cronicle-iac.py
+      - categories.yaml
+      - evenements/a-reconciliation-de-current-state-md.yaml
+      - evenements/b-dessins-du-site-architecture-et-baies.yaml
+      - evenements/architecture-refresh-prod.yaml
+      - evenements/banc-d-essai-des-modeles.yaml
+      - evenements/bob-persona-drift.yaml
+      - evenements/certificat-automatron.yaml
+      - evenements/cronicle-drift-check.yaml
+      - evenements/daily-iac-updates.yaml
+      - evenements/disk-health-kuma-push-nas.yaml
+      - evenements/entrainer-les-mots-d-eveil.yaml
+      - evenements/frigate-lowres-sync-aws.yaml
+      - evenements/frigate-snapshot-sync-aws.yaml
+      - evenements/g-copies-publiques-nuit-qwen4.yaml
+      - evenements/grafana-backup.yaml
+      - evenements/h-opus-audit-des-copies-publiques.yaml
+      - evenements/ha-backup-automatron.yaml
+      - evenements/ha-iac-drift-check.yaml
+      - evenements/homelab-backup-aws.yaml
+      - evenements/homelab-backup-coquille-vm.yaml
+      - evenements/homelab-backup-worker2.yaml
+      - evenements/i-console-instantane.yaml
+      - evenements/iac-drift-checks-aws-cloudflare.yaml
+      - evenements/ipv6-pd-watchdog-router.yaml
+      - evenements/j-chats-de-la-nuit.yaml
+      - evenements/k-le-fil-de-bob.yaml
+      - evenements/l-l-allure-des-dessins.yaml
+      - evenements/keepass-backup-aws.yaml
+      - evenements/kuma-backup.yaml
+      - evenements/nixos-iac-canary-promotion.yaml
+      - evenements/nixos-iac-drift-check.yaml
+      - evenements/ntfy-backup.yaml
+      - evenements/qwen4-la-file-de-la-nuit.yaml
+      - evenements/pfsense-config-backup-to-s3-router.yaml
+      - evenements/pfsense-iac-drift-check.yaml
+      - evenements/plex-watchdog-nas.yaml
+      - evenements/public-iac-snapshots-manual.yaml
+      - evenements/unifi-mongo-backup.yaml
+      - evenements/visites-tu-pitonnes-ca.yaml
+      - evenements/wan-ip-cloudflare-sync-worker2.yaml
+      - evenements/weekly-system-updates-bastion.yaml
+
+generatorOptions:
+  disableNameSuffixHash: true
