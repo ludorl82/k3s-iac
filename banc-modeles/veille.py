@@ -490,7 +490,13 @@ SCORE_OK = re.compile(r"^\d{1,3}/\d{1,3}$")
 NUMBERS = ("taille_go", "part_gpu", "decode_jps", "prefill_jps", "ttft_court_s", "chargement_s",
            "vram_pic_total_mio")
 ENGINE_LABELS = {"llamacpp": "llama.cpp", "ollama": "Ollama"}
-SUITE_LABELS = {"base": "base", "outils-ha": "outils", "quebecois": "québécois"}
+# The suites that reach the public file and the ntfy summary, with their
+# file. A suite missing here is measured and kept in index.json, never
+# published.
+SUITES = {"base": "test-base.json", "outils-ha": "test-outils-ha.json",
+          "quebecois": "test-quebecois.json", "nuit-verdicts": "test-nuit-verdicts.json"}
+SUITE_LABELS = {"base": "base", "outils-ha": "outils", "quebecois": "québécois",
+                "nuit-verdicts": "verdicts de nuit"}
 STATUS_LABELS = {"ne_rentre_pas": "n'entre pas", "trop_gros": "trop gros", "echec": "échec",
                  "introuvable": "introuvable", "non_supporte": "non pris en charge par le moteur"}
 
@@ -520,7 +526,7 @@ def public_row(r):
         if isinstance(v, (int, float)) and not isinstance(v, bool) and 0 <= v < 1e7:
             out[k] = v
     out["qualite"] = {k: v for k, v in (r.get("qualite") or {}).items()
-                      if k in ("base", "outils-ha", "quebecois") and SCORE_OK.match(str(v))}
+                      if k in SUITES and SCORE_OK.match(str(v))}
     return out
 
 
@@ -562,8 +568,7 @@ def publish(index):
     generated = dt.datetime.now(dt.timezone.utc).isoformat(timespec="seconds")
     public = {"schema": 1, "genere": generated,
               "configs": {c["id"]: c["libelle"] for c in CATALOG["configs"]},
-              "tests": {"base": "test-base.json", "outils-ha": "test-outils-ha.json",
-                        "quebecois": "test-quebecois.json"},
+              "tests": SUITES,
               "mesures": rows}
     body = json.dumps(public, ensure_ascii=False)
     if not upload_r2(body):

@@ -69,6 +69,18 @@ The `type` field picks the `banc.py` function (`TYPES`):
   `regex`, `json_egal`);
 - `outils`: Home Assistant style tool calls (`appel`, `arguments_contiennent`,
   `aucun_appel`).
+- `verdicts`: the night's session A (nixos-iac `scripts/night/`) in one jet.
+  Each case is an `affirmation` and its `extraits`; the model answers
+  `{"verdict", "preuve", "note"}`. The case passes when the verdict is one of
+  `attendu.verdict` and, for `confirme` and `contredit`, every proof is
+  copied as is from an extract (whitespace aside) and matches every regex of
+  `attendu.preuve_contient`: the night's own guards. A right verdict on a
+  made-up proof fails, with its reason in `raison`. `test-nuit-verdicts.json`
+  replays the night's real mistakes on invented hosts (the answers stay in the
+  private bucket, but nothing of the real lab goes into a test).
+
+A suite only reaches the public file and the ntfy summary once it is in
+`SUITES` (and `SUITE_LABELS`) in `veille.py`.
 
 A new kind of test (QFrBLiMP minimal pairs, scored by likelihood, or the
 lab's architecture diagram) = one more function in `TYPES`. An unknown type

@@ -23,6 +23,7 @@ configMapGenerator:
       - test-base.json
       - test-quebecois.json
       - test-outils-ha.json
+      - test-nuit-verdicts.json
 
 generatorOptions:
   disableNameSuffixHash: true

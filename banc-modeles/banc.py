@@ -350,7 +350,61 @@ def suite_tools(suite):
     return cases
 
 
-TYPES = {"qa": suite_qa, "outils": suite_tools}
+def squash(text):
+    return " ".join(str(text).split())
+
+
+def check_verdict(case, answer):
+    """The guards of the night (nixos-iac scripts/night/night-mcp.py), applied
+    to one jet: the right verdict, and for « confirme » and « contredit » a
+    proof that exists AS IS in one of the extracts (whitespace aside) and
+    holds what the case asks for. A right verdict on a made-up proof is
+    wrong: that is exactly how the night's false corrections got through."""
+    exp = case["attendu"]
+    m = re.search(r"\{.*\}", answer, re.S)
+    try:
+        got = json.loads(m.group(0)) if m else {}
+    except ValueError:
+        return False, "JSON illisible"
+    verdict = str(got.get("verdict", "")).strip().lower().replace("é", "e")
+    if verdict not in exp["verdict"]:
+        return False, f"verdict {verdict or 'absent'}"
+    if verdict == "inverifiable":
+        return True, ""
+    proofs = got.get("preuve") or []
+    proofs = [proofs] if isinstance(proofs, str) else [str(x) for x in proofs]
+    proofs = [squash(x).strip("`'\"« »") for x in proofs if squash(x)]
+    if not proofs:
+        return False, "pas de preuve"
+    sources = [squash(e["texte"]) for e in case["extraits"]]
+    for x in proofs:
+        if not any(x in src for src in sources):
+            return False, "preuve inventée ou reformulée"
+    joined = " ".join(proofs)
+    for pattern in exp.get("preuve_contient", []):
+        if not re.search(pattern, joined, re.I):
+            return False, f"la preuve ne montre pas {pattern}"
+    return True, ""
+
+
+def suite_verdicts(suite):
+    cases = []
+    for c in suite["cas"]:
+        extracts = "\n\n".join(f"--- {e['fichier']}\n{e['texte']}" for e in c["extraits"])
+        question = f"Affirmation :\n{c['affirmation']}\n\nExtraits des dépôts :\n{extracts}"
+        messages = [{"role": "system", "content": suite["consigne"]}, {"role": "user", "content": question}]
+        t = time.time()
+        try:
+            answer = strip_thinking(ask(messages).get("content"))
+            ok, why = check_verdict(c, answer)
+        except Exception as e:
+            answer, ok, why = f"ERREUR {e}", False, "erreur"
+        cases.append({"id": c["id"], "ok": ok, "duree_s": round(time.time() - t, 2),
+                      "raison": why, "reponse": answer[:300]})
+    return cases
+
+
+TYPES = {"qa": suite_qa, "outils": suite_tools, "verdicts": suite_verdicts}
 
 
 # --------------------------------------------------------------------------
