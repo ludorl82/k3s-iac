@@ -26,8 +26,7 @@ timeout: 600
 catch_up: 0
 max_children: 1
 retries: 0
-notes: |-
-  nixos-iac scripts/pin-private.sh, every five minutes. Secret cronicle-ssh-pin-private. The hosts follow nixos-iac-private, which pins the public nixos-iac: this writes the pin (master, and a canary in flight), so a merge there reaches the fleet. No Kuma monitor: a pin that stops shows as hosts behind master in the drift check (monitor 42, 04:40).
+notes: "nixos-iac scripts/pin-private.sh, every five minutes. Secret cronicle-ssh-pin-private. The hosts follow nixos-iac-private, which pins the public nixos-iac: this writes the pin (master, and a canary in flight), so a merge there reaches the fleet. No Kuma monitor: a pin that stops shows as hosts behind master in the drift check (monitor 42, 04:40)."
 params:
   script: |
     #!/bin/sh
