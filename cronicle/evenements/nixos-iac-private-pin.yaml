@@ -1,0 +1,42 @@
+# Cronicle event. THE SOURCE IS HERE: a change made in Cronicle's UI
+# without going through this file is drift, reported every day by
+# « Cronicle Drift Check » (cronicle/cronicle-iac.py). See cronicle/README.md.
+id: emxpinpriv01
+title: "nixos-iac-private pin"
+category: Maintenance
+enabled: 1
+timing:
+  minutes:
+  - 0
+  - 5
+  - 10
+  - 15
+  - 20
+  - 25
+  - 30
+  - 35
+  - 40
+  - 45
+  - 50
+  - 55
+timezone: "America/Toronto"
+target: main
+plugin: shellplug
+timeout: 600
+catch_up: 0
+max_children: 1
+retries: 0
+notes: |-
+  nixos-iac scripts/pin-private.sh, every five minutes. Secret cronicle-ssh-pin-private. The hosts follow nixos-iac-private, which pins the public nixos-iac: this writes the pin (master, and a canary in flight), so a merge there reaches the fleet. No Kuma monitor: a pin that stops shows as hosts behind master in the drift check (monitor 42, 04:40).
+params:
+  script: |
+    #!/bin/sh
+    # Runs ~/scripts/run-from-master.sh pin-private.sh ON COQUILLE (console
+    # container, port 2222) via a dedicated forced-command key.
+    set -u
+    OUT=$(ssh -i /keys/pin-private/id_ed25519 -p 2222 -o BatchMode=yes -o ConnectTimeout=15 -o StrictHostKeyChecking=accept-new -o UserKnownHostsFile=/tmp/pinpriv_kh ludorl82@coquille.tptpt.in true 2>&1)
+    rc=$?
+    echo "$OUT"
+    exit $rc
+  annotate: 1
+  json: 0

@@ -196,6 +196,12 @@ spec:
             - name: ssh-iac-updates
               mountPath: /keys/iac-updates
               readOnly: true
+            # The pin of nixos-iac-private (2026-12-21), every five minutes:
+            # its own key, restricted on coquille to
+            # `run-from-master.sh pin-private.sh`.
+            - name: ssh-pin-private
+              mountPath: /keys/pin-private
+              readOnly: true
             # A and B+D (2026-12-12): one key per run, forced to
             # docs-and-drawings.sh --letters A / BD; they replaced the single
             # "Nightly Diagram Sync" key. C (retired) and D alone (inside B's
@@ -357,6 +363,10 @@ spec:
         - name: ssh-iac-updates
           secret:
             secretName: cronicle-ssh-iac-updates
+            defaultMode: 0400
+        - name: ssh-pin-private
+          secret:
+            secretName: cronicle-ssh-pin-private
             defaultMode: 0400
         - name: ssh-nuit-a
           secret:
