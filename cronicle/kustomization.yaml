@@ -51,6 +51,7 @@ configMapGenerator:
       - evenements/kuma-backup.yaml
       - evenements/nixos-iac-canary-promotion.yaml
       - evenements/nixos-iac-drift-check.yaml
+      - evenements/nixos-iac-private-pin.yaml
       - evenements/ntfy-backup.yaml
       - evenements/qwen4-la-file-de-la-nuit.yaml
       - evenements/pfsense-config-backup-to-s3-router.yaml
