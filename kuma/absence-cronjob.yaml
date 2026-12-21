@@ -1,0 +1,58 @@
+# Hourly: make a push monitor ring when its job stopped coming and Kuma did
+# not notice (after each start, Kuma waits one whole interval before the first
+# check of a push monitor, so a weekly monitor is never checked). The why and
+# the rules are in absence.py; this only runs it beside Kuma, on its node,
+# with Kuma's database mounted read only.
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: kuma-absence
+  namespace: kuma
+spec:
+  schedule: "17 * * * *"
+  concurrencyPolicy: Forbid
+  successfulJobsHistoryLimit: 1
+  failedJobsHistoryLimit: 2
+  jobTemplate:
+    spec:
+      activeDeadlineSeconds: 300
+      backoffLimit: 1
+      template:
+        spec:
+          restartPolicy: Never
+          # the PVC is local to Kuma's node, like kuma-backup
+          nodeSelector:
+            kubernetes.io/hostname: aws
+          tolerations:
+            - key: dedicated
+              operator: Equal
+              value: controlplane
+              effect: NoSchedule
+          containers:
+            - name: absence
+              image: alpine:3.24
+              command:
+                - sh
+                - -c
+                - |
+                  set -eu
+                  apk add --no-cache python3 > /dev/null
+                  exec python3 -I /scripts/absence.py
+              resources:
+                requests: { cpu: 10m, memory: 64Mi }
+                limits: { memory: 256Mi }
+              volumeMounts:
+                - name: data
+                  mountPath: /data
+                  readOnly: true
+                - name: scripts
+                  mountPath: /scripts
+                  readOnly: true
+          volumes:
+            - name: data
+              persistentVolumeClaim:
+                claimName: kuma-data
+                readOnly: true
+            - name: scripts
+              configMap:
+                name: kuma-absence

@@ -3,6 +3,7 @@
 apiVersion: kustomize.config.k8s.io/v1beta1
 kind: Kustomization
 resources:
+  - absence-cronjob.yaml
   - backup-cronjob.yaml
   - deadman-heartbeat-cronjob.yaml
   - deployment.yaml
@@ -10,3 +11,13 @@ resources:
   - namespace.yaml
   - private-ca.yaml
   - pvc.yaml
+
+# absence.py, mounted in the kuma-absence CronJob. No name hash: the CronJob
+# names the ConfigMap, and each hourly Job reads the current one.
+configMapGenerator:
+  - name: kuma-absence
+    namespace: kuma
+    files:
+      - absence.py
+generatorOptions:
+  disableNameSuffixHash: true
