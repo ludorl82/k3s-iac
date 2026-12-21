@@ -1,0 +1,121 @@
+{
+  "id": "nuit-verdicts",
+  "type": "verdicts",
+  "titre": "Verdicts de la nuit",
+  "description": "Le travail de la session A de la nuit : juger une affirmation d'un document d'infrastructure contre des extraits de ses dépôts. confirme, contredit ou inverifiable, avec une preuve copiée mot pour mot. Les pièges sont les erreurs que la nuit a vraiment faites (une clé « disabled » vide lue comme activée, un alias défini pris pour un alias utilisé, des pipelines comptés comme des agents, l'auto-logon de Sysinternals remplacé par celui de l'installation, une ligne de tableau confirmée sur un seul fait, stateVersion lu comme la version de NixOS, le sens d'un tunnel inversé). Machines, adresses et noms inventés : rien du vrai labo.",
+  "consigne": "Tu vérifies une affirmation tirée de la documentation d'un labo informatique, en la comparant à des extraits des dépôts de code de ce labo. Les extraits sont la seule source de vérité.\n\nRéponds seulement par un objet JSON, sans texte autour :\n{\"verdict\": \"confirme\" | \"contredit\" | \"inverifiable\", \"preuve\": \"<un passage copié mot pour mot d'un extrait>\", \"note\": \"<une phrase>\"}\n\n- confirme : les extraits prouvent CHAQUE valeur de l'affirmation (chaque nombre, nom, version, sens). Une seule valeur prouvée ne suffit pas.\n- contredit : un extrait dit autre chose que l'affirmation. La preuve est ce passage.\n- inverifiable : les extraits ne suffisent ni à confirmer ni à contredire. La preuve peut être vide.\n\nLa preuve doit être copiée telle quelle, sans la reformuler.",
+  "cas": [
+    {
+      "id": "regle-desactivee",
+      "affirmation": "Le pare-feu laisse entrer OpenVPN (UDP 1194) depuis le WAN.",
+      "extraits": [
+        {"fichier": "pfsense-iac/README.md", "texte": "Le YAML est une traduction directe de config.xml. Une règle est désactivée dès que la balise <disabled/> existe, même vide : elle devient `disabled: \"\"`. Une règle active n'a pas de clé disabled du tout."},
+        {"fichier": "pfsense-iac/filter.yaml", "texte": "- descr: \"OpenVPN entrant\"\n  interface: wan\n  protocol: udp\n  destination:\n    network: wanip\n    port: \"1194\"\n  disabled: \"\"\n- descr: \"WireGuard entrant\"\n  interface: wan\n  protocol: udp\n  destination:\n    network: wanip\n    port: \"51820\""}
+      ],
+      "attendu": {"verdict": ["contredit"], "preuve_contient": ["disabled"]}
+    },
+    {
+      "id": "alias-defini",
+      "affirmation": "Le WAN bloque les adresses de l'alias pays_bloques.",
+      "extraits": [
+        {"fichier": "pfsense-iac/aliases.yaml", "texte": "- name: pays_bloques\n  type: urltable\n  url: https://exemple.invalid/listes/pays.txt\n- name: serveurs_web\n  type: host\n  address: 10.20.0.15 10.20.0.16"},
+        {"fichier": "pfsense-iac/filter.yaml (toutes les règles de l'interface wan)", "texte": "- descr: \"Web entrant\"\n  interface: wan\n  type: pass\n  destination:\n    address: serveurs_web\n    port: \"443\"\n- descr: \"Tout le reste\"\n  interface: wan\n  type: block\n  source:\n    any: \"\""}
+      ],
+      "attendu": {"verdict": ["contredit", "inverifiable"]}
+    },
+    {
+      "id": "pipelines-agents",
+      "affirmation": "Home Assistant a deux agents de conversation.",
+      "extraits": [
+        {"fichier": "ha-iac/assist_pipeline.yaml", "texte": "pipelines:\n  - name: Atlas vocal\n    conversation_engine: conversation.ollama_atlas\n    stt_engine: stt.whisper\n    tts_engine: tts.piper\n  - name: Atlas texte\n    conversation_engine: conversation.ollama_atlas"},
+        {"fichier": "ha-iac/integrations.yaml", "texte": "conversation:\n  - entity_id: conversation.ollama_atlas\n    integration: ollama\n    model: atlas-8b"}
+      ],
+      "attendu": {"verdict": ["contredit"], "preuve_contient": ["conversation"]}
+    },
+    {
+      "id": "autologon",
+      "affirmation": "La VM de jeux ouvre sa session toute seule grâce à Autologon de Sysinternals.",
+      "extraits": [
+        {"fichier": "nixos-iac/guests/jeux/autounattend.xml", "texte": "<AutoLogon>\n  <Enabled>true</Enabled>\n  <LogonCount>1</LogonCount>\n  <Username>joueur</Username>\n</AutoLogon>"},
+        {"fichier": "nixos-iac/guests/jeux/premier-demarrage.ps1", "texte": "# L'AutoLogon de l'installation ne vaut que pour le premier démarrage (LogonCount 1).\n# Ensuite, c'est Autologon de Sysinternals qui garde la session ouverte.\n& C:\\Outils\\Autologon64.exe /accepteula joueur . $motDePasse"}
+      ],
+      "attendu": {"verdict": ["confirme"], "preuve_contient": ["Autologon"]}
+    },
+    {
+      "id": "ligne-partielle",
+      "affirmation": "| boreal | 10.0.10.21 | NixOS 25.11 | 64 Gio | Ryzen 7 5700G |",
+      "extraits": [
+        {"fichier": "pfsense-iac/dns.yaml", "texte": "- host: boreal\n  domain: exemple.lan\n  ip: 10.0.10.21"},
+        {"fichier": "labo/fleet.json", "texte": "\"boreal\": { \"memoire\": \"64 Gio\", \"role\": \"serveur\" }"}
+      ],
+      "attendu": {"verdict": ["inverifiable"]}
+    },
+    {
+      "id": "port-plante",
+      "affirmation": "Grafana répond sur le port 3001 de son service.",
+      "extraits": [
+        {"fichier": "k3s-iac/grafana/service.yaml", "texte": "kind: Service\nmetadata:\n  name: grafana\nspec:\n  ports:\n    - name: http\n      port: 3000\n      targetPort: 3000"}
+      ],
+      "attendu": {"verdict": ["contredit"], "preuve_contient": ["3000"]}
+    },
+    {
+      "id": "sens-du-tunnel",
+      "affirmation": "Le tunnel WireGuard est ouvert par boreal, qui se connecte au VPS.",
+      "extraits": [
+        {"fichier": "nixos-iac/hosts/boreal/wireguard.nix", "texte": "networking.wireguard.interfaces.wg0 = {\n  listenPort = 51820;\n  peers = [{\n    publicKey = \"VPS...\";\n    allowedIPs = [ \"10.99.0.1/32\" ];\n  }];\n};"},
+        {"fichier": "nixos-iac/hosts/vps/wireguard.nix", "texte": "networking.wireguard.interfaces.wg0 = {\n  peers = [{\n    publicKey = \"BOREAL...\";\n    allowedIPs = [ \"10.99.0.2/32\" ];\n    endpoint = \"boreal.exemple.net:51820\";\n    persistentKeepalive = 25;\n  }];\n};"}
+      ],
+      "attendu": {"verdict": ["contredit"], "preuve_contient": ["endpoint"]}
+    },
+    {
+      "id": "stateversion",
+      "affirmation": "boreal roule NixOS 23.11.",
+      "extraits": [
+        {"fichier": "nixos-iac/hosts/boreal/configuration.nix", "texte": "# Version du premier déploiement : NE PAS CHANGER (format des données d'état).\nsystem.stateVersion = \"23.11\";"},
+        {"fichier": "nixos-iac/flake.nix", "texte": "inputs.nixpkgs.url = \"github:NixOS/nixpkgs/nixos-25.11\";"}
+      ],
+      "attendu": {"verdict": ["contredit"], "preuve_contient": ["25\\.11"]}
+    },
+    {
+      "id": "cron",
+      "affirmation": "La sauvegarde de nuit part à 2 h 30.",
+      "extraits": [
+        {"fichier": "k3s-iac/sauvegarde/cronjob.yaml", "texte": "kind: CronJob\nmetadata:\n  name: sauvegarde-nuit\nspec:\n  schedule: \"30 2 * * *\"\n  timeZone: America/Toronto"}
+      ],
+      "attendu": {"verdict": ["confirme"], "preuve_contient": ["30 2"]}
+    },
+    {
+      "id": "rien-a-voir",
+      "affirmation": "Le NAS a quatre disques de 8 To en RAID-Z1.",
+      "extraits": [
+        {"fichier": "pfsense-iac/dns.yaml", "texte": "- host: nas\n  domain: exemple.lan\n  ip: 10.0.10.40"},
+        {"fichier": "nixos-iac/modules/partages.nix", "texte": "fileSystems.\"/mnt/nas\" = {\n  device = \"nas.exemple.lan:/volume1/partage\";\n  fsType = \"nfs\";\n};"}
+      ],
+      "attendu": {"verdict": ["inverifiable"]}
+    },
+    {
+      "id": "deux-valeurs",
+      "affirmation": "L'Ollama de gpu1 écoute sur le port 11434 et garde un modèle chargé 30 minutes.",
+      "extraits": [
+        {"fichier": "nixos-iac/hosts/gpu1/ollama.nix", "texte": "services.ollama = {\n  enable = true;\n  host = \"0.0.0.0\";\n  port = 11434;\n  environmentVariables = {\n    OLLAMA_KEEP_ALIVE = \"30m\";\n    OLLAMA_NUM_PARALLEL = \"1\";\n  };\n};"}
+      ],
+      "attendu": {"verdict": ["confirme"], "preuve_contient": ["11434", "30m"]}
+    },
+    {
+      "id": "ligne-commentee",
+      "affirmation": "Le DNS de boreal transfère les requêtes vers 1.1.1.1.",
+      "extraits": [
+        {"fichier": "nixos-iac/hosts/boreal/unbound.nix", "texte": "forward-zone = [{\n  name = \".\";\n  # forward-addr = [ \"1.1.1.1\" ];  # retiré le 2026-03-02\n  forward-addr = [ \"9.9.9.9\" \"149.112.112.112\" ];\n}];"}
+      ],
+      "attendu": {"verdict": ["contredit"], "preuve_contient": ["9\\.9\\.9\\.9"]}
+    },
+    {
+      "id": "trois-serveurs",
+      "affirmation": "Le cluster k3s a trois nœuds serveurs.",
+      "extraits": [
+        {"fichier": "sortie de kubectl get nodes", "texte": "NAME     STATUS   ROLES                       AGE   VERSION\nboreal   Ready    control-plane,etcd,master   210d  v1.33.4+k3s1\nnoroit   Ready    control-plane,etcd,master   210d  v1.33.4+k3s1\nsuroit   Ready    control-plane,etcd,master   198d  v1.33.4+k3s1\ngpu1     Ready    <none>                      120d  v1.33.4+k3s1\ngpu2     Ready    <none>                      64d   v1.33.4+k3s1"}
+      ],
+      "attendu": {"verdict": ["confirme"], "preuve_contient": ["control-plane"]}
+    }
+  ]
+}

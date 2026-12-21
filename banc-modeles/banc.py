@@ -38,6 +38,9 @@ REPETITIONS = int(PARAMS.get("repetitions", 3))
 TOKENS = int(PARAMS.get("jetons_generes", 256))
 MAX_SIZE_GB = float(PARAMS.get("taille_max_go", 32))
 START = time.time()
+# The Job is killed at `minutes`, and a killed Job loses everything, speed
+# included. The suites stop 5 minutes before: room for the demonstration.
+QUALITY_END = START + float(PARAMS.get("minutes", 20)) * 60 - 300
 
 
 def log(msg):
@@ -271,11 +274,25 @@ def performance():
             "passes": {"courtes": short, "longues": long_}}
 
 
+class OutOfTime(Exception):
+    """The suites' time is up: the current suite gets no score."""
+
+
 def ask(messages, tools=None):
+    left = QUALITY_END - time.time()
+    if left <= 0:
+        raise OutOfTime
     body = {"model": model_name(), "messages": messages, "temperature": 0, "max_tokens": 2048}
     if tools:
         body["tools"] = tools
-    resp = http("POST", f"{URL}/v1/chat/completions", body, timeout=300)
+    try:
+        resp = http("POST", f"{URL}/v1/chat/completions", body, timeout=min(300, left))
+    except urllib.error.HTTPError:
+        raise
+    except OSError:
+        if time.time() >= QUALITY_END:
+            raise OutOfTime from None
+        raise
     return resp["choices"][0]["message"]
 
 
@@ -317,40 +334,148 @@ def suite_qa(suite):
         try:
             answer = strip_thinking(ask(messages + [{"role": "user", "content": c["question"]}]).get("content"))
             ok = check_qa(c["attendu"], answer)
+        except OutOfTime:
+            raise
         except Exception as e:
             answer, ok = f"ERREUR {e}", False
         cases.append({"id": c["id"], "ok": ok, "duree_s": round(time.time() - t, 2), "reponse": answer[:300]})
     return cases
+
+
+def check_calls(exp, calls):
+    """calls: [(name, arguments as JSON text)], every turn of the case.
+
+    Old form (outils-ha): `appel` + `arguments_contiennent`, or `aucun_appel`.
+    New form (outils-mcp), each key optional:
+    - `appels`: steps in order, each {nom: [accepted names],
+      arguments_contiennent: [regex]}; each step must match a call that comes
+      after the call of the previous step;
+    - `interdits`: names never to call;
+    - `arguments_excluent`: {name: [regex]}, no call of that name may match.
+    Returns (ok, reason)."""
+    if exp.get("aucun_appel"):
+        return (not calls, "" if not calls else f"appel inattendu : {calls[0][0]}")
+    for name in exp.get("interdits", []):
+        if any(n == name for n, _ in calls):
+            return False, f"appel interdit : {name}"
+    for name, patterns in exp.get("arguments_excluent", {}).items():
+        for n, args in calls:
+            if n == name and any(re.search(p, args, re.I) for p in patterns):
+                return False, f"argument interdit dans {name}"
+    steps = exp.get("appels") or ([{"nom": [exp["appel"]], "arguments_contiennent": exp.get("arguments_contiennent", [])}]
+                                  if "appel" in exp else [])
+    i = 0
+    for step in steps:
+        for j in range(i, len(calls)):
+            n, args = calls[j]
+            if n in step["nom"] and all(re.search(m, args, re.I) for m in step.get("arguments_contiennent", [])):
+                i = j + 1
+                break
+        else:
+            return False, f"il manque {'|'.join(step['nom'])}" + (f" ({calls[-1][0]} appelé)" if calls else " (aucun appel)")
+    return True, ""
 
 
 def suite_tools(suite):
+    """One case = up to `tours_max` turns (default 1, as outils-ha always
+    did). A call gets the case's canned result for that tool (`resultats`),
+    or {"ok": true}: nothing is ever executed. The model stops when it
+    answers without a call."""
     cases = []
+    turns = int(suite.get("tours_max", 1))
     for c in suite["cas"]:
         messages = [{"role": "system", "content": suite.get("consigne", "")},
                     {"role": "user", "content": c["question"]}]
-        t, exp = time.time(), c["attendu"]
+        t, exp, calls, answer, why = time.time(), c["attendu"], [], "", ""
         try:
-            msg = ask(messages, suite["outils"])
-            calls = msg.get("tool_calls") or []
-            if exp.get("aucun_appel"):
-                ok = not calls
-            else:
-                names = [a["function"]["name"] for a in calls]
-                args = " ".join(str(a["function"].get("arguments", "")) for a in calls)
-                ok = exp["appel"] in names and all(re.search(m, args, re.I) for m in exp.get("arguments_contiennent", []))
-            answer = json.dumps([a["function"] for a in calls], ensure_ascii=False) if calls \
-                else strip_thinking(msg.get("content"))
+            for turn in range(turns):
+                msg = ask(messages, suite["outils"])
+                these = msg.get("tool_calls") or []
+                if not these:
+                    answer = strip_thinking(msg.get("content"))
+                    break
+                for a in these:
+                    args = a["function"].get("arguments", "")
+                    calls.append((a["function"]["name"], args if isinstance(args, str) else json.dumps(args, ensure_ascii=False)))
+                if turn == turns - 1:
+                    break
+                messages.append({"role": "assistant", "content": msg.get("content") or "", "tool_calls": these})
+                for k, a in enumerate(these):
+                    messages.append({"role": "tool", "tool_call_id": a.get("id") or f"appel-{turn}-{k}",
+                                     "content": (c.get("resultats") or {}).get(a["function"]["name"], '{"ok": true}')})
+            ok, why = check_calls(exp, calls)
+            if calls:
+                answer = json.dumps([{"name": n, "arguments": a} for n, a in calls], ensure_ascii=False)
+        except OutOfTime:
+            raise
         except urllib.error.HTTPError as e:
             # A model without tool support (gemma3 in Ollama) answers 400: that
             # is a result (« no tools »), not a bench failure.
-            answer, ok = f"HTTP {e.code} {e.read()[:200].decode('utf-8', 'replace')}", False
+            answer, ok, why = f"HTTP {e.code} {e.read()[:200].decode('utf-8', 'replace')}", False, "outils refusés"
         except Exception as e:
-            answer, ok = f"ERREUR {e}", False
-        cases.append({"id": c["id"], "ok": ok, "duree_s": round(time.time() - t, 2), "reponse": answer[:300]})
+            answer, ok, why = f"ERREUR {e}", False, "erreur"
+        cases.append({"id": c["id"], "ok": ok, "duree_s": round(time.time() - t, 2),
+                      "raison": why, "reponse": answer[:300]})
     return cases
 
 
-TYPES = {"qa": suite_qa, "outils": suite_tools}
+def squash(text):
+    return " ".join(str(text).split())
+
+
+def check_verdict(case, answer):
+    """The guards of the night (nixos-iac scripts/night/night-mcp.py), applied
+    to one jet: the right verdict, and for « confirme » and « contredit » a
+    proof that exists AS IS in one of the extracts (whitespace aside) and
+    holds what the case asks for. A right verdict on a made-up proof is
+    wrong: that is exactly how the night's false corrections got through."""
+    exp = case["attendu"]
+    m = re.search(r"\{.*\}", answer, re.S)
+    try:
+        got = json.loads(m.group(0)) if m else {}
+    except ValueError:
+        return False, "JSON illisible"
+    verdict = str(got.get("verdict", "")).strip().lower().replace("é", "e")
+    if verdict not in exp["verdict"]:
+        return False, f"verdict {verdict or 'absent'}"
+    if verdict == "inverifiable":
+        return True, ""
+    proofs = got.get("preuve") or []
+    proofs = [proofs] if isinstance(proofs, str) else [str(x) for x in proofs]
+    proofs = [squash(x).strip("`'\"« »") for x in proofs if squash(x)]
+    if not proofs:
+        return False, "pas de preuve"
+    sources = [squash(e["texte"]) for e in case["extraits"]]
+    for x in proofs:
+        if not any(x in src for src in sources):
+            return False, "preuve inventée ou reformulée"
+    joined = " ".join(proofs)
+    for pattern in exp.get("preuve_contient", []):
+        if not re.search(pattern, joined, re.I):
+            return False, f"la preuve ne montre pas {pattern}"
+    return True, ""
+
+
+def suite_verdicts(suite):
+    cases = []
+    for c in suite["cas"]:
+        extracts = "\n\n".join(f"--- {e['fichier']}\n{e['texte']}" for e in c["extraits"])
+        question = f"Affirmation :\n{c['affirmation']}\n\nExtraits des dépôts :\n{extracts}"
+        messages = [{"role": "system", "content": suite["consigne"]}, {"role": "user", "content": question}]
+        t = time.time()
+        try:
+            answer = strip_thinking(ask(messages).get("content"))
+            ok, why = check_verdict(c, answer)
+        except OutOfTime:
+            raise
+        except Exception as e:
+            answer, ok, why = f"ERREUR {e}", False, "erreur"
+        cases.append({"id": c["id"], "ok": ok, "duree_s": round(time.time() - t, 2),
+                      "raison": why, "reponse": answer[:300]})
+    return cases
+
+
+TYPES = {"qa": suite_qa, "outils": suite_tools, "verdicts": suite_verdicts}
 
 
 # --------------------------------------------------------------------------
@@ -448,14 +573,22 @@ def demonstration():
 
 def quality():
     results = {}
-    for path in sorted(glob.glob("/banc/test-*.json")):
+    # The older, shorter suites first: if time runs out, they keep their history.
+    first = ("test-base.json", "test-outils-ha.json", "test-quebecois.json")
+    for path in sorted(glob.glob("/banc/test-*.json"), key=lambda p: (os.path.basename(p) not in first, p)):
         with open(path) as f:
             suite = json.load(f)
         func = TYPES.get(suite["type"])
         if func is None:
             results[suite["id"]] = {"statut": f"type inconnu : {suite['type']}"}
             continue
-        cases = func(suite)
+        try:
+            cases = func(suite)
+        except OutOfTime:
+            # No score rather than a false one: the cases left were not failed.
+            results[suite["id"]] = {"titre": suite["titre"], "statut": "pas le temps"}
+            log(f"quality {suite['id']}: out of time, no score")
+            continue
         results[suite["id"]] = {"titre": suite["titre"], "score": sum(c["ok"] for c in cases),
                                 "sur": len(cases), "cas": cases}
         log(f"quality {suite['id']}: {results[suite['id']]['score']}/{len(cases)}")

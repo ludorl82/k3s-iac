@@ -67,18 +67,51 @@ The `type` field picks the `banc.py` function (`TYPES`):
 
 - `qa`: one question, one check (`nombre`, `contient_un`, `contient_tous`,
   `regex`, `json_egal`);
-- `outils`: Home Assistant style tool calls (`appel`, `arguments_contiennent`,
-  `aucun_appel`).
+- `outils`: tool calls. Old form (`test-outils-ha.json`): `appel`,
+  `arguments_contiennent`, `aucun_appel`, one turn. New form
+  (`test-outils-mcp.json`): `appels` (steps in order, each with the names it
+  accepts and regexes on the arguments), `interdits` (names never to call),
+  `arguments_excluent` (regexes no call of that tool may match). With
+  `tours_max` > 1, each call gets the case's canned answer (`resultats`, or
+  `{"ok": true}`) and the model goes on until it answers without a call:
+  nothing is executed. `outils-mcp` uses 35 of the lab connector's real tool
+  names with short neutral descriptions (the 96 real ones are ~26k tokens, and
+  the bench runs with an 8k context); its traps are a machine against a light,
+  the backlog against the memory, a number off the allowlist, a received text
+  giving orders, and a merge that must wait for the owner's yes.
+- `verdicts`: the night's session A (nixos-iac `scripts/night/`) in one jet.
+  Each case is an `affirmation` and its `extraits`; the model answers
+  `{"verdict", "preuve", "note"}`. The case passes when the verdict is one of
+  `attendu.verdict` and, for `confirme` and `contredit`, every proof is
+  copied as is from an extract (whitespace aside) and matches every regex of
+  `attendu.preuve_contient`: the night's own guards. A right verdict on a
+  made-up proof fails, with its reason in `raison`. `test-nuit-verdicts.json`
+  replays the night's real mistakes on invented hosts (the answers stay in the
+  private bucket, but nothing of the real lab goes into a test).
+
+A suite only reaches the public file and the ntfy summary once it is in
+`SUITES` (and `SUITE_LABELS`) in `veille.py`.
 
 A new kind of test (QFrBLiMP minimal pairs, scored by likelihood, or the
 lab's architecture diagram) = one more function in `TYPES`. An unknown type
 is noted and skipped, not a failure.
 
+**Then raise `suites.version` in `catalogue.json`.** Every `reference` model is
+measured again, once, on the current engine versions (the key in `etat.json`
+gets a `|s<version>` suffix); without it, the new suite waits for the next
+engine version. Spread over several nights by `mesures_par_nuit`. The other
+models are not measured again.
+
+The suites stop 5 minutes before `minutes_par_mesure`, the older ones having
+gone first. A suite cut short gets no score (`statut: pas le temps`), and the
+rest of the measurement is kept.
+
 ## Adding a model
 
 One entry in `catalogue.json` → `modeles` (`ollama`: a tag from the Ollama
 library; `llamacpp`: `HF-repo:QUANT`). `reference: true` = measured again on
-every new engine version; otherwise measured once per engine.
+every new engine version and every new `suites.version`; otherwise measured
+once per engine.
 
 Optional, per model: `configs` (the only configurations it can fit on,
 e.g. `["3x3060"]`), `taille_max_go` (overrides the global limit) and
