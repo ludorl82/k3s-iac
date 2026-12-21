@@ -92,6 +92,21 @@ else
   echo "no PR names a silenced app; nothing to silence"
 fi
 
+# --- 1b. the private repository: pull requests only ---------------------------
+# Ten applications stayed in k3s-iac-private when this repository became
+# public (2026-12-20), and Renovate stopped seeing their images. It opens
+# their pull requests again, and MERGES NONE: the gate judges and reverts the
+# Renovate commits of THIS repository only, so an automerge there would be an
+# upgrade nobody tests. Its renovate.json says the same. A failure here is
+# reported and does not stop the public run below.
+PRIVATE_REPO="${PRIVATE_REPO-ludorl82/k3s-iac-private}"
+if [ -n "$PRIVATE_REPO" ]; then
+  echo "=== renovate, $PRIVATE_REPO (pull requests only, nothing merges) ==="
+  npx --yes renovate@41 --platform=github --automerge=false "$PRIVATE_REPO" 2>&1 \
+    | grep -E "PR (created|updated)|Branch (created|updated)|ERROR|WARN" \
+    || echo "(nothing opened or updated in $PRIVATE_REPO)"
+fi
+
 # --- 2. merge, and merge again while something merged ------------------------
 pass=0
 while :; do

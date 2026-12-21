@@ -191,6 +191,16 @@
       "to": "cluster:k3s"
     },
     {
+      "from": "workload:kuma/kuma-absence",
+      "kind": "part-of",
+      "to": "app:kuma"
+    },
+    {
+      "from": "workload:kuma/kuma-absence",
+      "kind": "pinned-to",
+      "to": "host:aws"
+    },
+    {
       "from": "workload:kuma/kuma-backup",
       "kind": "part-of",
       "to": "app:kuma"
@@ -873,6 +883,16 @@
         ]
       },
       "source": "argocd/apps/kuma.yaml"
+    },
+    {
+      "id": "workload:kuma/kuma-absence",
+      "kind": "workload",
+      "label": "kuma-absence",
+      "layer": "cluster",
+      "meta": {
+        "kind": "CronJob"
+      },
+      "source": "kuma/absence-cronjob.yaml"
     },
     {
       "id": "workload:kuma/kuma-backup",

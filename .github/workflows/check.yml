@@ -1,0 +1,30 @@
+# What a pull request cannot break without being told: topology.json is the
+# file labodeludo.dev/architecture is drawn from, and nothing regenerated it
+# when a manifest changed (it was stale on 2026-12-21, one merge after the
+# repository became the working one). Kuma's absence check and the Cronicle
+# ConfigMap list are checked here too.
+name: check
+on:
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: topology.json is current
+        run: |
+          pip install --quiet pyyaml
+          cp topology.json /tmp/topology.before.json
+          python3 scripts/emit-topology.py .
+          if ! diff -u /tmp/topology.before.json topology.json; then
+            echo "::error::topology.json is stale: run python3 scripts/emit-topology.py . and commit the result"
+            exit 1
+          fi
+      - name: kuma absence check, unit tests
+        run: python3 -W error::DeprecationWarning kuma/test_absence.py -v
+      - name: every Cronicle event is in the ConfigMap
+        run: python3 cronicle/cronicle-iac.py check-kustomization --dir cronicle --kustomization cronicle/kustomization.yaml
