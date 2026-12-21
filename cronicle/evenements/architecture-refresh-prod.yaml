@@ -16,16 +16,16 @@ catch_up: 0
 max_children: 1
 retries: 0
 notes: |-
-  NO TIMING. Chained off « B — Dessin de l'architecture du site » (since
-  2026-12-12; Nightly Diagram Sync before it was split into A, B, C, D); takes
-  ~1-2 min.
-  here, ~30 min before 06:00.
+  NO TIMING. Chained twice: off « nixos-iac Drift Check » (about 02:37) and off
+  « B — Dessins du site (architecture et baies) » (after 03:05); takes ~1-2 min.
 
   Dispatches labodeludo.dev's architecture.yml on main and waits with
   `gh run watch --exit-status`. That workflow re-derives the live architecture
-  page from the four public snapshots and re-stamps the freshness seal.
+  page from the topology.json of the four public repositories (k3s-iac,
+  nixos-iac, aws-iac, cloudflare-iac: the working repositories themselves since
+  2026-12-21, no longer sanitized copies) and re-stamps the freshness seal.
 
-  Runs ~/scripts/arch-refresh.sh on coquille (console container, port 2222) via a
+  Runs nixos-iac scripts/arch-refresh.sh (through run-from-master.sh) on coquille (console container, port 2222) via a
   forced-command key (/keys/arch-refresh).
   Alerts: Kuma push monitor 58 "architecture-nightly".
   Runbook: memory live-architecture-topology-pipeline.

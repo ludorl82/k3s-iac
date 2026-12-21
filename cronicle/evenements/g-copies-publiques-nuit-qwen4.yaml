@@ -19,6 +19,7 @@ max_children: 1
 retries: 0
 notes: |-
   Chaque nuit 02:30 (créé 2026-12-11, Ludo : publication automatique, qwen4 seul avant, Opus chaque semaine après).
+  Depuis le 2026-12-21, seuls pfsense-iac et ha-iac ont encore une copie assainie (nixos-iac, k3s-iac, aws-iac et cloudflare-iac sont publics eux-mêmes).
   nixos-iac scripts/public-copies.sh : clones neufs, caviardage + barrière (publish-snapshots.sh --prepare), diff contre la copie publique, qwen4 relit les lignes ajoutées (publication-qwen.py, fermé par défaut), publie seulement les dépôts approuvés (--publish-prepared).
   Clé à commande forcée : Secret cronicle-ssh-publication-nuit. Kuma push 91 (rouge = refus ou échec, le message dit lequel).
   Refus gardés dans ~/.local/state/publication-nuit/refus/ ; Opus les tranche le dimanche.

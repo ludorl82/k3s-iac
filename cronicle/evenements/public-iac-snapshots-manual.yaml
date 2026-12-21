@@ -14,27 +14,25 @@ catch_up: 0
 max_children: 1
 retries: 0
 notes: |-
-  MANUAL -- no schedule on purpose. Run it from here when the private IaC repos
-  have changed and the public diagram should catch up.
+  MANUAL -- no schedule on purpose. The nightly path is « G — Copies publiques (nuit, qwen4) »; this is the path by
+  hand, without the review by qwen4.
 
-  Sanitizes all four private repos (nixos-iac, k3s-iac, aws-iac, cloudflare-iac)
-  and force-pushes each as a single-commit orphan tree to its *-public twin.
-  Publishing IS refreshing topology.json -- each sanitizer runs emit-topology.py
-  on the sanitized tree before its gate.
+  Sanitizes the two repositories that still have a sanitized copy, pfsense-iac and
+  ha-iac, and force-pushes each as a single-commit orphan tree to its *-public
+  twin. (nixos-iac, k3s-iac, aws-iac and cloudflare-iac are public themselves
+  since 2026-12-20/21 and are no longer copied.)
 
-  Runs ~/scripts/publish-snapshots.sh on coquille via a forced-command key
+  Runs nixos-iac scripts/publish-snapshots.sh (through run-from-master.sh) on coquille via a forced-command key
   (/keys/snapshot-publish). Supports --dry-run (not reachable from this event).
 
   Fail-closed: a repo whose sanitizer gate trips is NOT published and the job
-  goes red; the other three still publish. Refuses to run at all on a dirty
+  goes red; the other one still publishes. Refuses to run at all on a dirty
   working tree -- the sanitizer reads the TREE, not HEAD, and these checkouts are
   shared between sessions.
   Leaves article/* tags alone (they deliberately point at older commits) and
   reports them. Bundles the previous public HEAD to a rescue dir before pushing.
 
-  All four publish every run, no skip-if-unchanged: the freshness badge reads
-  sources[*].date as "time since you last published", so skipping an unchanged
-  repo would age it into "unverified" for a snapshot that is perfectly fine.
+  Both publish every run, no skip-if-unchanged.
 params:
   script: |
     #!/bin/sh

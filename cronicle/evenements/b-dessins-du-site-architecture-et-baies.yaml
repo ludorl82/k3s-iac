@@ -20,8 +20,8 @@ catch_up: 0
 max_children: 1
 retries: 0
 notes: |-
-  Quotidien 03:05 (créé 2026-12-12 : la chaîne « Nightly Diagram Sync » coupée en quatre lettres indépendantes, relançables chacune seule). Depuis le 2026-12-12, fait aussi D (--letters BD) : la graine fleet.json, et les baies (RackDiagram) si elle ou les copies publiques ont bougé. Si les copies publiques ont bougé, qwen4 redessine l'architecture (LiveArchDiagram) à partir de la topologie jointe ; construction, lint, scan-public, commit vers dev. Rafraîchit aussi l'index de Bob. Enchaîne « Architecture Refresh (prod) ».
-  Une lettre à la fois sur bob : lancée pendant une autre, elle attend son tour (au plus 300 min, d'où le délai de 6 h 30). Deux passages par nuit depuis le 2026-12-12 : A à 04:45, puis B (avec D) à 05:00.
+  Quotidien 03:05 (créé 2026-12-12 : la chaîne « Nightly Diagram Sync » coupée en quatre lettres indépendantes, relançables chacune seule). Depuis le 2026-12-12, fait aussi D (--letters BD) : la graine fleet.json, et les baies (RackDiagram) si elle ou les dépôts publics ont bougé. Si les dépôts publics (k3s-iac, nixos-iac, aws-iac, cloudflare-iac, lus directement depuis le 2026-12-21) ont bougé, qwen4 redessine l'architecture (LiveArchDiagram) à partir de la topologie jointe ; construction, lint, scan-public, commit vers dev. Rafraîchit aussi l'index de Bob. Enchaîne « Architecture Refresh (prod) ».
+  Une lettre à la fois sur bob : lancée pendant une autre, elle attend son tour (au plus 300 min, d'où le délai de 6 h 30). Deux passages par nuit : A à 02:50, puis B (avec D) à 03:05 (04:45 et 05:00 jusqu'au 2026-12-15).
   nixos-iac scripts/docs-and-drawings.sh --letters BD (scripts/night/README.md). Secret cronicle-ssh-nuit-b. Kuma push 96 (B) et 98 (D).
 params:
   script: |

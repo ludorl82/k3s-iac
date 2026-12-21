@@ -9,9 +9,9 @@ timing:
   weekdays:
   - 0
   hours:
-  - 7
+  - 9
   minutes:
-  - 55
+  - 0
 timezone: "America/Toronto"
 target: main
 plugin: shellplug
@@ -20,7 +20,7 @@ catch_up: 0
 max_children: 1
 retries: 0
 notes: |-
-  Dimanche 07:55 (créé 2026-12-12 ; avant : tâche planifiée de l'appli, dans le nuage). Opus juge l'allure et la structure des deux dessins du site (/architecture, /inventaire), pas les faits : claude -p --model opus, lire et éditer seulement. Le script garde src/components, src/styles et les consignes de nuit, construit, passe check-diagram-lint et scan-public, ouvre la PR vers dev (brouillon si une vérification échoue). Une PR « Allure des dessins » déjà ouverte = semaine sautée.
+  Dimanche 09:00 (07:55 jusqu'au 2026-12-21 : le passage du 2026-12-20 a été manqué, pendant les mises à jour hebdomadaires de 07:00 qui redémarrent les nœuds ; créé 2026-12-12 ; avant : tâche planifiée de l'appli, dans le nuage). Opus juge l'allure et la structure des deux dessins du site (/architecture, /inventaire), pas les faits : claude -p --model opus, lire et éditer seulement. Le script garde src/components, src/styles et les consignes de nuit, construit, passe check-diagram-lint et scan-public, ouvre la PR vers dev (brouillon si une vérification échoue). Une PR « Allure des dessins » déjà ouverte = semaine sautée.
   nixos-iac scripts/drawings-look.sh. Secret cronicle-ssh-allure-dessins. Kuma push 95.
 params:
   script: |

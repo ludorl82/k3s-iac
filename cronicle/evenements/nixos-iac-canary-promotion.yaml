@@ -20,9 +20,9 @@ retries: 0
 notes: |-
   Daily 20:00 (enabled 2026-09-16 after nixos-iac PR #35 merged). Same forced-command key as 'Daily IaC updates' (/keys/iac-updates -> run-from-master.sh weekly-iac-updates.sh); the script routes to scripts/flake-canary.sh when the hour is >= 18.
 
-  Judges the flake.lock canary: the `canary` branch that worker3/worker4 follow as comin's testing branch (labo.canary). PROMOTE (gh pr merge, fast-forward master, comin deploys the fleet) after 24 h with both canaries on the commit, `running`, k3s Ready and the eval check green. ROLLBACK (reset canary to master = comin switches the canaries back; PR closed with reasons; ntfy urgent) when a canary is unreachable/not deployed 2 h after the push or unhealthy after 1 h. Evening because the promoted rebuild includes the Pi.
+  Judges the flake.lock canary: the `canary` branch that worker3/worker4 follow as comin's testing branch (labo.canary). PROMOTE (gh pr merge, fast-forward master; « nixos-iac-private pin » then moves the pin and comin deploys the fleet) after 24 h with both canaries on the commit, `running`, k3s Ready and the eval check green. ROLLBACK (reset canary to master = comin switches the canaries back; PR closed with reasons; ntfy urgent) when a canary is unreachable/not deployed 2 h after the push or unhealthy after 1 h. Evening because the promoted rebuild includes the Pi.
 
-  No Kuma monitor: the drift check (monitor 42, 04:40) verifies the fleet converged the morning after a promotion. Runbook: nixos-iac scripts/flake-canary.sh header.
+  No Kuma monitor: the drift check (monitor 42, about 02:36) verifies the fleet converged the morning after a promotion. Runbook: nixos-iac scripts/flake-canary.sh header.
 params:
   script: |
     #!/bin/sh

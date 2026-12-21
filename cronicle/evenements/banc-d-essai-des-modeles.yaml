@@ -21,8 +21,9 @@ notes: |-
 
   Lance le CronJob suspendu banc-veille (namespace banc-modeles), attend, journalise, supprime le Job.
   Rien de neuf (Ollama, llama.cpp, catalogue, Hugging Face) = fin en quelques secondes, bob pas touché.
-  Sinon : téléchargements sans GPU, puis PAUSE de l'Ollama de bob (chat du site + repli HA coupés,
-  au plus 80 min), mesures, reprise. Filet : minuteur de 2 h sur bob (banc-ollama-filet) qui relance Ollama.
+  Sinon : téléchargements sans GPU, puis PAUSE du serveur de modèles de bob (llama-qwen4, llama-server ; Ollama jusqu'au 2026-12-18 :
+  chat du site + repli HA coupés, au plus 80 min), mesures, reprise. Filet : minuteur de 2 h sur bob
+  (banc-chat-filet) qui relance le serveur. La sonde Kuma 5 est mise en pause pendant la fenêtre.
 
   catch_up 0 exprès : une nuit manquée n'est pas rattrapée de jour (couperait le chat en journée).
   Rouge = une mesure en « echec » ou un problème du banc ; « ne_rentre_pas » / « trop_gros » sont des résultats.

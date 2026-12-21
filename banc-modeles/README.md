@@ -36,9 +36,9 @@ The site's chat and HA's Ollama fallback are down during the window: from
 between `pause` and `reprise`, the timer `banc-ctl` set on bob restarts Ollama
 after 2 h.
 
-Kuma monitor 5 « Ollama (bob) » is paused right before `pause` and resumed
+Kuma monitor 5 « qwen4 (llama-server, bob) » is paused right before `pause` and resumed
 right after `reprise` (Secret `banc-kuma`, Kuma's admin account). A failed
-resume turns monitor 87 « banc-modeles » red with « sonde Kuma Ollama (bob)
+resume turns monitor 87 « banc-modeles » red with « sonde Kuma qwen4 (bob)
 restée EN PAUSE »: it then has to be resumed by hand in Kuma. Without the
 Secret, or if `pip` fails, the bench runs anyway and monitor 5 pages as
 before.
