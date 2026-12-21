@@ -22,7 +22,7 @@ notes: |-
   Runs: aws:/opt/scripts/backup_keepass.py, over an SSH forced-command key
   (/keys/keepass-backup). Cronicle only triggers it.
   Alerts: Kuma push monitor 3 "KeePass daily backup (aws)".
-  Runbook: net-cfgs/credentials.md (KeePass section).
+  Runbook: labo/credentials.md (KeePass section).
 
   The /opt/scripts tree on aws is declared in nixos-iac -- edit it there, not on
   the box. A root-owned .bak file left in that directory kills the backup.

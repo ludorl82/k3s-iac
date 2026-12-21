@@ -26,6 +26,6 @@ notes: |-
 params:
   script: |-
     #!/bin/sh
-    echo "Placeholder only -- actual job runs via host crontab (30 * * * * sudo sh -c 'python3 /opt/scripts/sync_frigate_snapshots.py >> /var/log/frigate_snapshot_sync.log 2>&1'), not Cronicle. See net-cfgs/credentials.md."
+    echo "Placeholder only -- actual job runs via host crontab (30 * * * * sudo sh -c 'python3 /opt/scripts/sync_frigate_snapshots.py >> /var/log/frigate_snapshot_sync.log 2>&1'), not Cronicle. See labo/credentials.md."
   annotate: 1
   json: 0

@@ -27,8 +27,9 @@ notes: |-
   Alerts: Kuma push monitor 44 "weekly-updates".
   Runbook: memory weekly-updates-script-shape.
 
-  Runs AFTER the Sunday diagram chain, so a system update that changes a private
-  repo shows up in the diagram the next morning, not the same one.
+  Runs AFTER the night (which ends before 07:00). It reboots hosts, Kuma's and
+  Cronicle's nodes included: nothing else should be scheduled between 07:00 and
+  08:30 on Sundays (« L » missed its run at 07:55 on 2026-12-20 and moved to 09:00).
   The UniFi AP check retries 6x at 15 s and is non-fatal -- the controller is
   routinely slow to answer right after its own restart.
 params:

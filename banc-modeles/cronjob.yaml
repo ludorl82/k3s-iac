@@ -17,7 +17,7 @@
 #   banc-ssh         id_ed25519, the key bob forces to banc-ctl
 #                    (nixos-iac hosts/bob: pause | reprise | etat)
 #   banc-kuma        KUMA_USER / KUMA_PASS (KeePass « Kuma »): pauses Kuma
-#                    monitor 5 « Ollama (bob) » during the window, since the
+#                    monitor 5 « qwen4 (llama-server, bob) » during the window, since the
 #                    bench stops Ollama on purpose. Kuma has a single account,
 #                    so this is the admin login. Optional: without it (or if
 #                    pip fails) the bench runs and the monitor pages as before.
@@ -69,7 +69,7 @@ spec:
                 # night, nothing new included; no beat = red on its own.
                 - name: BANC_KUMA_PUSH
                   valueFrom: { secretKeyRef: { name: kuma-push, key: push-url } }
-                # Kuma monitor 5 « Ollama (bob) »: paused before banc-ctl pause,
+                # Kuma monitor 5 « qwen4 (llama-server, bob) »: paused before banc-ctl pause,
                 # resumed after banc-ctl reprise (27B loaded). A failed resume
                 # turns monitor 87 red, so a muted monitor never goes unnoticed.
                 - name: BANC_KUMA_SONDE

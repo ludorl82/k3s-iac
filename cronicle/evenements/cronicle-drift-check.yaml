@@ -17,7 +17,7 @@ timeout: 600
 catch_up: 0
 max_children: 1
 retries: 0
-notes: "Daily 05:55 (created 2026-12-11). k3s-iac cronicle/evenements/ (the events under git, k3s-iac#368) vs Cronicle's storage; never writes to Cronicle. Red names the differences. Kuma push monitor 93 \"cronicle-drift\" (absence, 25 h). Runbook: k3s-iac cronicle/README.md."
+notes: "Daily 05:55 (created 2026-12-11). k3s-iac cronicle/evenements/ (the events under git, since 2026-12-11) vs Cronicle's storage; never writes to Cronicle. Red names the differences. Kuma push monitor 93 \"cronicle-drift\" (absence, 25 h). Runbook: k3s-iac cronicle/README.md."
 params:
   script: |
     #!/bin/sh

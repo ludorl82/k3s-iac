@@ -20,21 +20,24 @@ catch_up: 0
 max_children: 1
 retries: 0
 notes: |-
-  1 of 4 -- THE ONLY SCHEDULED EVENT IN THIS CHAIN. Runs 02:35 daily; the other
-  three are triggered by it, not by a clock (chained 2026-08-09). Whole chain
+  1 of 3 -- THE ONLY SCHEDULED EVENT IN THIS CHAIN (then « nixos-iac Drift Check »,
+  then « Architecture Refresh (prod) »). Runs 02:35 daily; the other two are
+  triggered by it, not by a clock (chained 2026-08-09). Whole chain
   finishes ~02:40 (drift checks and Architecture Refresh, measured 2026-12-15).
 
-  Dispatches the aws-iac and cloudflare-iac drift.yml workflows on branch MASTER
-  (not main) and waits for both with `gh run watch --exit-status` -- a bare
+  Dispatches the drift.yml workflows of aws-iac-private and cloudflare-iac-private
+  (since 2026-12-21: the code is in the public aws-iac and cloudflare-iac, at the
+  revision public.pin names; values, plan, apply and drift live in the private
+  repositories) on branch MASTER (not main) and waits for both with `gh run watch --exit-status` -- a bare
   `gh workflow run` returns as soon as GitHub accepts it, which would make this
   event green regardless of the workflow's outcome.
 
-  Runs ~/scripts/dispatch-drift-checks.sh on coquille (console container, port
+  Runs nixos-iac scripts/dispatch-drift-checks.sh (through run-from-master.sh) on coquille (console container, port
   2222) via a forced-command key (/keys/drift-dispatch). The script takes no
   arguments on purpose: a leaked key can only ever run this one script.
   Alerts: Kuma push monitors 40 "aws-iac drift" and 43 "cloudflare-iac drift",
   pushed by the workflows themselves.
-  Runbook: net-cfgs/credentials.md (Cronicle section).
+  Runbook: labo/credentials.md (Cronicle section).
 
   --- how the chain works (2026-08-09) ---
   Each event sets BOTH chain and chain_error to the next one, so the chain

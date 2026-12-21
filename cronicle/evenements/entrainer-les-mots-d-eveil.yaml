@@ -21,7 +21,7 @@ notes: |-
   Entraîneur des mots d'éveil de la maison (k3s-iac mots-eveil/, README section 2).
 
   Lance le CronJob suspendu mots-eveil-entrainer (namespace mots-eveil). Il ne fait que les mots demandés par le bouton « Entraîner ce mot » de https://eveil.tptpt.net (mots/<mot>/demande.json) : sans demande, fini en quelques secondes.
-  Avec une demande : attend que les 3 cartes de bob soient au repos 5 min, le 27B chargé, hors de la fenêtre du banc (03:15–06:30), puis une carte, ~1 à 3 h. Jamais d'arrêt d'Ollama.
+  Avec une demande : attend que les 3 cartes de bob soient au repos 5 min, le 27B chargé, hors de la fenêtre du banc (03:15–06:30), puis une carte, ~1 à 3 h. N'arrête jamais le serveur de modèles de bob.
   Résultat : modeles/<mot>/<version>/rapport.md sur le PVC, et mots/<mot>/dernier.json (la page le montre). Rien n'est installé sur les Voice PE.
   Droits : cronicle/rbac.yaml (k3s-iac#218). Tâche t20261102-154313-jy0e.
 params:

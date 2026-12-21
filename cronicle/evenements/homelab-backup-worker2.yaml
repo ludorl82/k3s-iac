@@ -22,7 +22,7 @@ notes: |-
   Runs on worker2 via bastion.tptpt.in over an SSH forced-command key
   (/keys/backup).
   Alerts: Kuma push monitor 20 "Homelab Backup (worker2)".
-  Runbook: net-cfgs/credentials.md.
+  Runbook: labo/credentials.md.
 params:
   script: |-
     #!/bin/sh

@@ -24,7 +24,7 @@ notes: |-
 
   Runs on aws over an SSH forced-command key (/keys/backup-aws).
   Alerts: Kuma push monitor 28 "aws-homelab-backup".
-  Runbook: net-cfgs/credentials.md, memory homelab-backup-s3-coquille-docker.
+  Runbook: labo/credentials.md.
 
   Shares the 02:15 slot with Homelab Backup (worker2) on purpose -- different
   hosts, different prefixes, no contention.

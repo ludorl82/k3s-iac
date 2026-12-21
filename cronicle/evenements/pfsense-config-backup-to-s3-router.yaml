@@ -18,7 +18,7 @@ notes: |-
     /usr/local/bin/php /root/scripts/config_backup_s3.php
   No Kuma monitor.
   Why not Cronicle: vendor-managed cron on an appliance, risky to drive
-  externally. Runbook: net-cfgs/credentials.md.
+  externally. Runbook: labo/credentials.md.
 
   Do NOT enable without removing the pfSense crontab line first.
 params:

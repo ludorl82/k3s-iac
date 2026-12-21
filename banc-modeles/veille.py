@@ -14,7 +14,7 @@ Every night, started by Cronicle:
   5. restarts bob's Ollama, whatever happens (finally; and on bob's side, a
      2 h timer restarts it even if this pod dies).
 
-During the window, the Kuma monitor « Ollama (bob) » is paused: the bench
+During the window, the Kuma monitor « qwen4 (llama-server, bob) » is paused: the bench
 stops Ollama on purpose, it is not an outage (uptime-kuma-api, installed by
 pip when the pod starts).
 
@@ -678,7 +678,7 @@ if __name__ == "__main__":
     try:
         code = main()
         if MONITOR_MUTED[0]:
-            code, SUMMARY[0] = 1, SUMMARY[0] + " ; sonde Kuma Ollama (bob) restée EN PAUSE"
+            code, SUMMARY[0] = 1, SUMMARY[0] + " ; sonde Kuma qwen4 (bob) restée EN PAUSE"
         if LAGS:
             code, SUMMARY[0] = 1, SUMMARY[0] + " ; " + " ; ".join(LAGS)
         push_kuma(code, SUMMARY[0])

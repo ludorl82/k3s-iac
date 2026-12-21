@@ -19,7 +19,7 @@ notes: |-
     /share/CACHEDEV1_DATA/scripts/plex_watchdog.sh
   Alerts: Kuma push monitor 13 (Plex on the NAS).
   Why not Cronicle: too frequent for the dashboard, and a watchdog should not
-  depend on the thing it watches. Runbook: net-cfgs/credentials.md.
+  depend on the thing it watches. Runbook: labo/credentials.md.
 
   Do NOT enable this event without first removing the QNAP crontab line, or the
   job runs twice.

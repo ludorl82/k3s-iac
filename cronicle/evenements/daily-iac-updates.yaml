@@ -21,8 +21,8 @@ notes: |-
   Daily 06:00 (was weekly Sundays until 2026-09-16). Runs nixos-iac scripts/weekly-iac-updates.sh on coquille via run-from-master.sh (forced-command key /keys/iac-updates).
 
   Two halves:
-  - nixos-iac flake.lock PR via nix on bob -- SUNDAYS ONLY (weekday check inside the script). Stops at the PR until the comin testing-branch canary exists.
-  - k3s-iac Renovate: one PR per image, AUTOMERGED by Renovate after each tier's release age (k3s-iac renovate.json). Daily because Renovate merges at most one PR per run and never the one it just opened; the runner loops up to 8 passes. Nobody merges by hand any more.
+  - nixos-iac flake.lock PR via nix on bob -- SUNDAYS ONLY (weekday check inside the script). The PR is judged by « nixos-iac canary promotion » (20:00).
+  - k3s-iac Renovate (the public repository; k3s-iac-private follows by its pin): one PR per image, AUTOMERGED by Renovate after each tier's release age (k3s-iac renovate.json). Daily because Renovate merges at most one PR per run and never the one it just opened; the runner loops up to 8 passes. Nobody merges by hand any more.
 
   What tests a merge: the k3s-iac iac-gate CronJob (every 10 min, in-cluster) reverts a Renovate commit that leaves an Argo app or a Kuma monitor red 15 min after landing, blocks the tag 30 days, pages ntfy. Kuma monitor 75 'iac-gate' fires on absence.
 

@@ -21,10 +21,10 @@ notes: |-
 
   Runs on coquille over an SSH forced-command key (/keys/backup-coquille).
   Alerts: Kuma push monitor 56 "Homelab Backup (coquille VM)".
-  Runbook: net-cfgs/credentials.md.
+  Runbook: labo/credentials.md.
 
-  coquille is the Pi4 hosting the console container -- 2GB RAM and a 57G USB
-  stick, so it is the one backup host that can genuinely run out of room.
+  coquille is the NixOS VM that hosts the console container (16 GB of RAM, no
+  swap; a Pi 4 until 2026).
 params:
   script: |
     #!/bin/sh

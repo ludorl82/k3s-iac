@@ -16,17 +16,17 @@ catch_up: 0
 max_children: 1
 retries: 0
 notes: |
-  2 of 3 in the DAILY chain. Runs 04:40-ish, chained off IaC Drift Checks; takes ~10-15 s.
+  2 of 3 in the DAILY chain. Runs about 02:36, chained off IaC Drift Checks; takes ~15 s.
 
   Compares every NixOS host's system.configurationRevision against origin/master
-  HEAD of nixos-iac. A host reports nothing until it has been redeployed at least
-  once with the drift-check commit -- those are flagged unverifiable, not failed.
+  HEAD of nixos-iac (the public repository; the hosts deploy nixos-iac-private,
+  which pins it, and stamp the PUBLIC revision). An always-on host that does not
+  answer is unverifiable and fails; an on-demand host that is off is fine. A host
+  that deploys at its next boot (the arcades) is ok when the right revision is
+  staged for that boot (drift-ctl `next`, 2026-12-21).
 
   Runs inside the Cronicle pod (no SSH hop).
   Alerts: Kuma push monitor 42 "nixos-iac drift", pushed by this script directly.
-
-  drift checks being green -- if this one lands late or red, the sync skips that
-  half and says so in its summary.
 
   --- how the chain works (2026-08-09) ---
   Each event sets BOTH chain and chain_error to the next one, so the chain

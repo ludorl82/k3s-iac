@@ -27,7 +27,7 @@ notes: |-
 
   Runs nixos-iac scripts/bob-persona-drift.sh on coquille (console container, port 2222) via forced-command key /keys/bob-drift (Secret cronicle-ssh-bob-drift; public half in nixos-iac hosts/coquille/configuration.nix).
   Alerts: Kuma push monitor 76 "Bob persona drift (voix HA + site)", pushed by the script; push URL in the console's ~/.config/kuma-bob-drift-push.
-  Runbook: nixos-iac scripts/bob-persona-drift.sh header, net-cfgs/credentials.md (Cronicle section).
+  Runbook: nixos-iac scripts/bob-persona-drift.sh header, labo/credentials.md (Cronicle section).
 params:
   script: |
     #!/bin/sh
