@@ -96,11 +96,22 @@ A new kind of test (QFrBLiMP minimal pairs, scored by likelihood, or the
 lab's architecture diagram) = one more function in `TYPES`. An unknown type
 is noted and skipped, not a failure.
 
+**Then raise `suites.version` in `catalogue.json`.** Every `reference` model is
+measured again, once, on the current engine versions (the key in `etat.json`
+gets a `|s<version>` suffix); without it, the new suite waits for the next
+engine version. Spread over several nights by `mesures_par_nuit`. The other
+models are not measured again.
+
+The suites stop 5 minutes before `minutes_par_mesure`, the older ones having
+gone first. A suite cut short gets no score (`statut: pas le temps`), and the
+rest of the measurement is kept.
+
 ## Adding a model
 
 One entry in `catalogue.json` → `modeles` (`ollama`: a tag from the Ollama
 library; `llamacpp`: `HF-repo:QUANT`). `reference: true` = measured again on
-every new engine version; otherwise measured once per engine.
+every new engine version and every new `suites.version`; otherwise measured
+once per engine.
 
 Optional, per model: `configs` (the only configurations it can fit on,
 e.g. `["3x3060"]`), `taille_max_go` (overrides the global limit) and

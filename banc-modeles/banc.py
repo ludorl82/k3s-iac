@@ -38,6 +38,9 @@ REPETITIONS = int(PARAMS.get("repetitions", 3))
 TOKENS = int(PARAMS.get("jetons_generes", 256))
 MAX_SIZE_GB = float(PARAMS.get("taille_max_go", 32))
 START = time.time()
+# The Job is killed at `minutes`, and a killed Job loses everything, speed
+# included. The suites stop 5 minutes before: room for the demonstration.
+QUALITY_END = START + float(PARAMS.get("minutes", 20)) * 60 - 300
 
 
 def log(msg):
@@ -271,11 +274,25 @@ def performance():
             "passes": {"courtes": short, "longues": long_}}
 
 
+class OutOfTime(Exception):
+    """The suites' time is up: the current suite gets no score."""
+
+
 def ask(messages, tools=None):
+    left = QUALITY_END - time.time()
+    if left <= 0:
+        raise OutOfTime
     body = {"model": model_name(), "messages": messages, "temperature": 0, "max_tokens": 2048}
     if tools:
         body["tools"] = tools
-    resp = http("POST", f"{URL}/v1/chat/completions", body, timeout=300)
+    try:
+        resp = http("POST", f"{URL}/v1/chat/completions", body, timeout=min(300, left))
+    except urllib.error.HTTPError:
+        raise
+    except OSError:
+        if time.time() >= QUALITY_END:
+            raise OutOfTime from None
+        raise
     return resp["choices"][0]["message"]
 
 
@@ -317,6 +334,8 @@ def suite_qa(suite):
         try:
             answer = strip_thinking(ask(messages + [{"role": "user", "content": c["question"]}]).get("content"))
             ok = check_qa(c["attendu"], answer)
+        except OutOfTime:
+            raise
         except Exception as e:
             answer, ok = f"ERREUR {e}", False
         cases.append({"id": c["id"], "ok": ok, "duree_s": round(time.time() - t, 2), "reponse": answer[:300]})
@@ -387,6 +406,8 @@ def suite_tools(suite):
             ok, why = check_calls(exp, calls)
             if calls:
                 answer = json.dumps([{"name": n, "arguments": a} for n, a in calls], ensure_ascii=False)
+        except OutOfTime:
+            raise
         except urllib.error.HTTPError as e:
             # A model without tool support (gemma3 in Ollama) answers 400: that
             # is a result (« no tools »), not a bench failure.
@@ -445,6 +466,8 @@ def suite_verdicts(suite):
         try:
             answer = strip_thinking(ask(messages).get("content"))
             ok, why = check_verdict(c, answer)
+        except OutOfTime:
+            raise
         except Exception as e:
             answer, ok, why = f"ERREUR {e}", False, "erreur"
         cases.append({"id": c["id"], "ok": ok, "duree_s": round(time.time() - t, 2),
@@ -550,14 +573,22 @@ def demonstration():
 
 def quality():
     results = {}
-    for path in sorted(glob.glob("/banc/test-*.json")):
+    # The older, shorter suites first: if time runs out, they keep their history.
+    first = ("test-base.json", "test-outils-ha.json", "test-quebecois.json")
+    for path in sorted(glob.glob("/banc/test-*.json"), key=lambda p: (os.path.basename(p) not in first, p)):
         with open(path) as f:
             suite = json.load(f)
         func = TYPES.get(suite["type"])
         if func is None:
             results[suite["id"]] = {"statut": f"type inconnu : {suite['type']}"}
             continue
-        cases = func(suite)
+        try:
+            cases = func(suite)
+        except OutOfTime:
+            # No score rather than a false one: the cases left were not failed.
+            results[suite["id"]] = {"titre": suite["titre"], "statut": "pas le temps"}
+            log(f"quality {suite['id']}: out of time, no score")
+            continue
         results[suite["id"]] = {"titre": suite["titre"], "score": sum(c["ok"] for c in cases),
                                 "sur": len(cases), "cas": cases}
         log(f"quality {suite['id']}: {results[suite['id']]['score']}/{len(cases)}")

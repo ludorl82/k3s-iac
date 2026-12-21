@@ -44,6 +44,7 @@
     "minutes_par_mesure": 20,
     "taille_max_go": 32
   },
+  "suites": { "_version": "Raise it when a suite is added or changed: every « reference » model is measured again, once, on the current engines. 1 = before 2026-12-21.", "version": 2 },
   "mesure": {
     "contexte": 8192,
     "repetitions": 3,

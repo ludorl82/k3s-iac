@@ -64,6 +64,7 @@ START = time.time()
 with open(os.path.join(HERE, "catalogue.json")) as f:
     CATALOG = json.load(f)
 LIMITS = CATALOG["limites"]
+SUITES_VERSION = CATALOG.get("suites", {}).get("version", 1)
 
 
 def log(msg):
@@ -204,13 +205,18 @@ def make_plan(state):
                 if "configs" in model and config["id"] not in model["configs"]:
                     continue
                 key = f"{engine}|{version}|{model['id']}|{config['id']}"
+                # New suites: the reference models go through them without
+                # waiting for a new engine version. Version 1 has no suffix,
+                # so the keys already in etat.json stay valid.
+                if model.get("reference") and SUITES_VERSION > 1:
+                    key += f"|s{SUITES_VERSION}"
                 if key in measured:
                     continue
                 # A non-reference model is measured once per engine, not on
                 # every new version: the reference models are the ones that
                 # tell how the engines evolve.
                 if not model.get("reference") and any(
-                        k.startswith(f"{engine}|") and k.endswith(f"|{model['id']}|{config['id']}") for k in measured):
+                        (p := k.split("|"))[0] == engine and p[2:4] == [model["id"], config["id"]] for k in measured):
                     continue
                 plan.append({"cle": key, "moteur": engine, "version": version, "modele": model, "config": config,
                              "image": CATALOG["moteurs"][engine]["image"].format(version=version)})
@@ -242,7 +248,7 @@ def k8s(method, path, body=None, raw=False):
 
 def manifest(name, item, mode, file=None):
     engine, config = item["moteur"], item["config"]
-    params = dict(CATALOG["mesure"],
+    params = dict(CATALOG["mesure"], minutes=LIMITS["minutes_par_mesure"],
                   taille_max_go=item["modele"].get("taille_max_go", LIMITS["taille_max_go"]))
     gpu = mode == "mesure"
     cards = config["cartes"] if gpu else "void"
