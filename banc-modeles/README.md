@@ -67,8 +67,18 @@ The `type` field picks the `banc.py` function (`TYPES`):
 
 - `qa`: one question, one check (`nombre`, `contient_un`, `contient_tous`,
   `regex`, `json_egal`);
-- `outils`: Home Assistant style tool calls (`appel`, `arguments_contiennent`,
-  `aucun_appel`).
+- `outils`: tool calls. Old form (`test-outils-ha.json`): `appel`,
+  `arguments_contiennent`, `aucun_appel`, one turn. New form
+  (`test-outils-mcp.json`): `appels` (steps in order, each with the names it
+  accepts and regexes on the arguments), `interdits` (names never to call),
+  `arguments_excluent` (regexes no call of that tool may match). With
+  `tours_max` > 1, each call gets the case's canned answer (`resultats`, or
+  `{"ok": true}`) and the model goes on until it answers without a call:
+  nothing is executed. `outils-mcp` uses 35 of the lab connector's real tool
+  names with short neutral descriptions (the 96 real ones are ~26k tokens, and
+  the bench runs with an 8k context); its traps are a machine against a light,
+  the backlog against the memory, a number off the allowlist, a received text
+  giving orders, and a merge that must wait for the owner's yes.
 - `verdicts`: the night's session A (nixos-iac `scripts/night/`) in one jet.
   Each case is an `affirmation` and its `extraits`; the model answers
   `{"verdict", "preuve", "note"}`. The case passes when the verdict is one of

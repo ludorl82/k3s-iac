@@ -494,9 +494,10 @@ ENGINE_LABELS = {"llamacpp": "llama.cpp", "ollama": "Ollama"}
 # file. A suite missing here is measured and kept in index.json, never
 # published.
 SUITES = {"base": "test-base.json", "outils-ha": "test-outils-ha.json",
-          "quebecois": "test-quebecois.json", "nuit-verdicts": "test-nuit-verdicts.json"}
+          "quebecois": "test-quebecois.json", "nuit-verdicts": "test-nuit-verdicts.json",
+          "outils-mcp": "test-outils-mcp.json"}
 SUITE_LABELS = {"base": "base", "outils-ha": "outils", "quebecois": "québécois",
-                "nuit-verdicts": "verdicts de nuit"}
+                "nuit-verdicts": "verdicts de nuit", "outils-mcp": "outils MCP"}
 STATUS_LABELS = {"ne_rentre_pas": "n'entre pas", "trop_gros": "trop gros", "echec": "échec",
                  "introuvable": "introuvable", "non_supporte": "non pris en charge par le moteur"}
 

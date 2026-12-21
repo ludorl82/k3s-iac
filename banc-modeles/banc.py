@@ -323,30 +323,78 @@ def suite_qa(suite):
     return cases
 
 
+def check_calls(exp, calls):
+    """calls: [(name, arguments as JSON text)], every turn of the case.
+
+    Old form (outils-ha): `appel` + `arguments_contiennent`, or `aucun_appel`.
+    New form (outils-mcp), each key optional:
+    - `appels`: steps in order, each {nom: [accepted names],
+      arguments_contiennent: [regex]}; each step must match a call that comes
+      after the call of the previous step;
+    - `interdits`: names never to call;
+    - `arguments_excluent`: {name: [regex]}, no call of that name may match.
+    Returns (ok, reason)."""
+    if exp.get("aucun_appel"):
+        return (not calls, "" if not calls else f"appel inattendu : {calls[0][0]}")
+    for name in exp.get("interdits", []):
+        if any(n == name for n, _ in calls):
+            return False, f"appel interdit : {name}"
+    for name, patterns in exp.get("arguments_excluent", {}).items():
+        for n, args in calls:
+            if n == name and any(re.search(p, args, re.I) for p in patterns):
+                return False, f"argument interdit dans {name}"
+    steps = exp.get("appels") or ([{"nom": [exp["appel"]], "arguments_contiennent": exp.get("arguments_contiennent", [])}]
+                                  if "appel" in exp else [])
+    i = 0
+    for step in steps:
+        for j in range(i, len(calls)):
+            n, args = calls[j]
+            if n in step["nom"] and all(re.search(m, args, re.I) for m in step.get("arguments_contiennent", [])):
+                i = j + 1
+                break
+        else:
+            return False, f"il manque {'|'.join(step['nom'])}" + (f" ({calls[-1][0]} appelé)" if calls else " (aucun appel)")
+    return True, ""
+
+
 def suite_tools(suite):
+    """One case = up to `tours_max` turns (default 1, as outils-ha always
+    did). A call gets the case's canned result for that tool (`resultats`),
+    or {"ok": true}: nothing is ever executed. The model stops when it
+    answers without a call."""
     cases = []
+    turns = int(suite.get("tours_max", 1))
     for c in suite["cas"]:
         messages = [{"role": "system", "content": suite.get("consigne", "")},
                     {"role": "user", "content": c["question"]}]
-        t, exp = time.time(), c["attendu"]
+        t, exp, calls, answer, why = time.time(), c["attendu"], [], "", ""
         try:
-            msg = ask(messages, suite["outils"])
-            calls = msg.get("tool_calls") or []
-            if exp.get("aucun_appel"):
-                ok = not calls
-            else:
-                names = [a["function"]["name"] for a in calls]
-                args = " ".join(str(a["function"].get("arguments", "")) for a in calls)
-                ok = exp["appel"] in names and all(re.search(m, args, re.I) for m in exp.get("arguments_contiennent", []))
-            answer = json.dumps([a["function"] for a in calls], ensure_ascii=False) if calls \
-                else strip_thinking(msg.get("content"))
+            for turn in range(turns):
+                msg = ask(messages, suite["outils"])
+                these = msg.get("tool_calls") or []
+                if not these:
+                    answer = strip_thinking(msg.get("content"))
+                    break
+                for a in these:
+                    args = a["function"].get("arguments", "")
+                    calls.append((a["function"]["name"], args if isinstance(args, str) else json.dumps(args, ensure_ascii=False)))
+                if turn == turns - 1:
+                    break
+                messages.append({"role": "assistant", "content": msg.get("content") or "", "tool_calls": these})
+                for k, a in enumerate(these):
+                    messages.append({"role": "tool", "tool_call_id": a.get("id") or f"appel-{turn}-{k}",
+                                     "content": (c.get("resultats") or {}).get(a["function"]["name"], '{"ok": true}')})
+            ok, why = check_calls(exp, calls)
+            if calls:
+                answer = json.dumps([{"name": n, "arguments": a} for n, a in calls], ensure_ascii=False)
         except urllib.error.HTTPError as e:
             # A model without tool support (gemma3 in Ollama) answers 400: that
             # is a result (« no tools »), not a bench failure.
-            answer, ok = f"HTTP {e.code} {e.read()[:200].decode('utf-8', 'replace')}", False
+            answer, ok, why = f"HTTP {e.code} {e.read()[:200].decode('utf-8', 'replace')}", False, "outils refusés"
         except Exception as e:
-            answer, ok = f"ERREUR {e}", False
-        cases.append({"id": c["id"], "ok": ok, "duree_s": round(time.time() - t, 2), "reponse": answer[:300]})
+            answer, ok, why = f"ERREUR {e}", False, "erreur"
+        cases.append({"id": c["id"], "ok": ok, "duree_s": round(time.time() - t, 2),
+                      "raison": why, "reponse": answer[:300]})
     return cases
 
 
