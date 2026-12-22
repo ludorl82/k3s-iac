@@ -80,6 +80,9 @@ instead of filling the system disk. Settings: `cache` in `catalogue.json`.
 - **Cleanup**, before each night's downloads: a GGUF repo the catalogue does
   not name is deleted 30 days after its download. The named ones never are.
   The results stay in S3. Ollama's blobs are not touched.
+- **One-off models** (`"ponctuel": true`, the Q8 of every model): measured
+  once, on the smallest set of cards that holds them, then their file is
+  deleted the next night that measures. Together they weigh about 370 GB.
 - **Floor**: no download that would leave less than 100 GB free.
 - **Archive**, after the measurements: the named GGUF files are copied to the
   NAS, once, up to `max_go`. Off while `archive` is null.

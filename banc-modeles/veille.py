@@ -257,14 +257,31 @@ CACHE_VOLUME = {"name": "cache", "hostPath": {"path": CACHE["chemin"], "type": "
 
 
 def named_repos():
-    """The Hugging Face repos the catalogue names: kept on bob, archived."""
-    return sorted({m["llamacpp"].rsplit(":", 1)[0] for m in CATALOG["modeles"] if "llamacpp" in m})
+    """The Hugging Face repos the catalogue names: kept on bob, archived.
+    Not the one-off models (« ponctuel »): see one_offs."""
+    return sorted({m["llamacpp"].rsplit(":", 1)[0] for m in CATALOG["modeles"]
+                   if "llamacpp" in m and not m.get("ponctuel")})
 
 
-def cache_manifest(name, mode):
+def one_offs(measured):
+    """The one-off models' sources, (still to measure, measured). The Q8 of
+    every model weigh 370 GB together: each leaves bob once it is measured."""
+    done = {tuple(k.split("|")[2:4]) for k in measured}
+    todo, over = [], []
+    for m in CATALOG["modeles"]:
+        if m.get("ponctuel"):
+            (over if all((m["id"], c) in done for c in m["configs"]) else todo).append(m["llamacpp"])
+    return todo, over
+
+
+def cache_manifest(name, mode, measured=()):
     """A job over the files only: no GPU, no server. « archive » adds the NAS."""
     arch = CACHE.get("archive") or {}
-    params = {"garder": named_repos(), "jours": CACHE["jours_decouvertes"], "max_go": arch.get("max_go", 0)}
+    todo, over = one_offs(measured)
+    keep = named_repos()
+    if mode == "menage":
+        keep = sorted({*keep, *(s.rsplit(":", 1)[0] for s in todo)})
+    params = {"garder": keep, "mesures": over, "jours": CACHE["jours_decouvertes"], "max_go": arch.get("max_go", 0)}
     volumes = [CACHE_VOLUME, {"name": "scripts", "configMap": {"name": "banc-scripts"}}]
     mounts = [{"name": "cache", "mountPath": "/cache", "readOnly": mode == "archive"},
               {"name": "scripts", "mountPath": "/banc", "readOnly": True}]
@@ -287,11 +304,11 @@ def cache_manifest(name, mode):
                          "volumes": volumes}}}}
 
 
-def cache_job(mode):
+def cache_job(mode, measured=()):
     """Cleanup or archive. A failure never costs the night its measurements,
     but turns monitor 87 red: a cleanup that stops is a disk that fills."""
     try:
-        r = run_job({"cle": mode}, mode)
+        r = run_job({"cle": mode, "mesures": list(measured)}, mode)
     except Exception as e:
         r = {"statut": "echec", "erreurs": [str(e)[:200]]}
     log(f"{mode}: {json.dumps(r, ensure_ascii=False)}")
@@ -349,7 +366,7 @@ def run_job(item, mode, file=None):
     digest = hashlib.sha1(f"{item['cle']}|{mode}|{time.time()}".encode()).hexdigest()[:8]
     name = f"banc-{mode[:4]}-{NOW:%m%d}-{digest}"
     k8s("POST", f"/apis/batch/v1/namespaces/{NS}/jobs",
-        cache_manifest(name, mode) if mode in ("menage", "archive") else manifest(name, item, mode, file))
+        cache_manifest(name, mode, item["mesures"]) if mode in ("menage", "archive") else manifest(name, item, mode, file))
     log(f"{name}: {mode} {item['cle']}")
     while True:
         time.sleep(10)
@@ -468,7 +485,7 @@ def main():
 
     # 0. Room for tonight's downloads. Only on nights that download: the
     # cache does not grow on the others.
-    cache_job("menage")
+    cache_job("menage", state.get("mesures", {}))
 
     # 1. Downloads, without a GPU, once per (engine, source).
     prefetched, ready = {}, []

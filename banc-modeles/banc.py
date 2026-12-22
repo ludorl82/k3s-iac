@@ -192,6 +192,26 @@ def cleanup(root, keep, days, now=None):
     return gone, round(freed / 1e9, 1)
 
 
+def drop_measured(root, one_offs):
+    """Deletes the files of the one-off models already measured (« repo:quant »).
+    Only that quantization: the repo may also hold a model the bench keeps."""
+    gone, freed = [], 0
+    for source in one_offs:
+        repo, quant = source.rsplit(":", 1)
+        pattern = re.compile(rf"[-_.]{re.escape(quant)}(-\d{{5}}-of-\d{{5}})?\.gguf$", re.I)
+        for d, _, names in os.walk(f"{root}/gguf/{repo}"):
+            for name in sorted(names):
+                path = os.path.join(d, name)
+                if not pattern.search(name):
+                    continue
+                size = os.path.getsize(path)
+                os.remove(path)
+                log(f"deleted {repo}/{name} ({size / 1e9:.1f} GB, measured)")
+                gone.append(name)
+                freed += size
+    return gone, round(freed / 1e9, 1)
+
+
 def archive(root, dest, keep, max_gb):
     """Copies the catalogue's GGUF files to the NAS, once each. Never deletes
     there; stops at max_gb, the volume is shared with Frigate."""
@@ -221,7 +241,8 @@ def cache_mode(mode):
     keep = set(PARAMS["garder"])
     if mode == "menage":
         gone, freed = cleanup(CACHE, keep, float(PARAMS["jours"]))
-        return result(statut="ok", supprimes=gone, libere_go=freed,
+        files, more = drop_measured(CACHE, PARAMS.get("mesures", []))
+        return result(statut="ok", supprimes=gone + files, libere_go=round(freed + more, 1),
                       libre_go=round(shutil.disk_usage(CACHE).free / 1e9))
     return result(statut="ok", archives=archive(CACHE, "/archive", keep, float(PARAMS["max_go"])))
 
