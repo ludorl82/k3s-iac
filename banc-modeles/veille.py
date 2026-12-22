@@ -204,6 +204,10 @@ def make_plan(state):
                 # 24.7 GB of weights, has no business on a single 3060).
                 if "configs" in model and config["id"] not in model["configs"]:
                     continue
+                # « sur_demande »: only for the models that name it. All four
+                # cards mix a slow 3050 in; not worth a run for every model.
+                if config.get("sur_demande") and config["id"] not in model.get("configs", []):
+                    continue
                 key = f"{engine}|{version}|{model['id']}|{config['id']}"
                 # New suites: the reference models go through them without
                 # waiting for a new engine version. Version 1 has no suffix,
@@ -506,6 +510,7 @@ SUITES = {"base": "test-base.json", "outils-ha": "test-outils-ha.json",
           "outils-mcp": "test-outils-mcp.json"}
 SUITE_LABELS = {"base": "base", "outils-ha": "outils", "quebecois": "québécois",
                 "nuit-verdicts": "verdicts de nuit", "outils-mcp": "outils MCP"}
+CARD_LABELS = {"1x3060": "1 carte", "3x3060": "3 cartes", "3x3060-1x3050": "4 cartes"}
 STATUS_LABELS = {"ne_rentre_pas": "n'entre pas", "trop_gros": "trop gros", "echec": "échec",
                  "introuvable": "introuvable", "non_supporte": "non pris en charge par le moteur"}
 
@@ -611,7 +616,7 @@ def ntfy_summary(night):
     for (model, engine, version), rs in groups.items():
         parts = []
         for r in sorted(rs, key=lambda r: r["config"]):
-            cards = "1 carte" if r["config"].startswith("1x") else "3 cartes"
+            cards = CARD_LABELS.get(r["config"], r["config"])
             if r.get("statut") == "ok":
                 q = r.get("qualite") or {}
                 parts.append(f"{cards} {str(r.get('decode_jps')).replace('.', ',')} j/s" + "".join(

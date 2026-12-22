@@ -12,6 +12,10 @@ comparable from week to week. The indices follow PCI order: check them with
 `nvidia-smi --query-gpu=index,pci.bus_id,name --format=csv` whenever a card is
 added, moved or removed, and update `catalogue.json` in the same change.
 
+All four cards together are a third config, `3x3060-1x3050` (44 GB), marked
+`sur_demande`: only the models that name it in their `configs` are measured on
+it. It is what bob serves the chat with, not a gamer's setup.
+
 ## How a night goes
 
 ```

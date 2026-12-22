@@ -14,7 +14,8 @@
   },
   "configs": [
     { "id": "1x3060", "cartes": "0", "libelle": "une seule RTX 3060 12 Go (une carte de gamer)" },
-    { "id": "3x3060", "cartes": "0,1,3", "libelle": "les trois RTX 3060 de bob (36 Go), sans la RTX 3050" }
+    { "id": "3x3060", "cartes": "0,1,3", "libelle": "les trois RTX 3060 de bob (36 Go), sans la RTX 3050" },
+    { "id": "3x3060-1x3050", "cartes": "0,1,2,3", "sur_demande": true, "libelle": "les quatre cartes de bob : trois RTX 3060 et une RTX 3050 8 Go (44 Go)" }
   ],
   "modeles": [
     { "id": "qwen4-35b-a3b", "reference": true, "ollama": "qwen4:35b-a3b-q4_K_M",
@@ -22,6 +23,16 @@
       "configs": ["3x3060"], "taille_max_go": 40,
       "args_llamacpp": ["-ot", "per_layer_token_embd=CPU"],
       "note": "le modèle de prod de Bob depuis le 2026-12-10 (llama-server, nixos-iac hosts/bob). 36 Go avec la table n-gram (2e fichier, 11,5 Go), gardée en RAM par -ot comme en prod ; ne tient pas sur une carte. En tête de liste : le plan s'arrête à mesures_par_nuit." },
+    { "id": "qwen4-35b-a3b", "llamacpp": "unsloth/Qwen4-35B-A3B-GGUF:UD-Q4_K_XL",
+      "configs": ["3x3060-1x3050"], "taille_max_go": 40,
+      "args_llamacpp": ["-ot", "per_layer_token_embd=CPU"],
+      "note": "le même Q4 que ci-dessus, une fois, sur les quatre cartes (la prod) : ce que coûte la RTX 3050" },
+    { "id": "qwen4-35b-a3b-q6", "llamacpp": "unsloth/Qwen4-35B-A3B-GGUF:UD-Q6_K",
+      "configs": ["3x3060"], "taille_max_go": 55,
+      "args_llamacpp": ["-ot", "per_layer_token_embd=CPU"],
+      "note": "29,2 Go sur les cartes, table n-gram de 21,8 Go en RAM. Un id à part : le site suit la référence par id, sans regarder la quantification" },
+    { "id": "qwen38-27b-q6", "llamacpp": "unsloth/Qwen3.8-27B-GGUF:UD-Q6_K", "configs": ["3x3060"],
+      "note": "22,0 Go : le Q6 change-t-il les notes ?" },
     { "id": "qwen3-8b", "reference": true, "ollama": "qwen3:8b", "llamacpp": "unsloth/Qwen3-8B-GGUF:Q4_K_M" },
     { "id": "gemma3-12b", "reference": true, "ollama": "gemma3:12b", "llamacpp": "unsloth/gemma-3-12b-it-GGUF:Q4_K_M" },
     { "id": "gpt-oss-20b", "reference": true, "ollama": "gpt-oss:20b", "llamacpp": "unsloth/gpt-oss-20b-GGUF:Q4_K_M" },
