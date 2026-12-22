@@ -1,0 +1,23 @@
+# Offline tests of the model bench (stdlib only): the file it picks and the
+# quantization it publishes.
+name: banc-modeles-tests
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - banc-modeles/**
+      - .github/workflows/banc-modeles-tests.yml
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  tests:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: pyflakes
+        run: |
+          pip install --quiet pyflakes==3.4.0
+          python3 -m pyflakes banc-modeles
+      - name: unit tests
+        run: python3 -m unittest discover -s banc-modeles -p 'test_*.py' -v
