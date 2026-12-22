@@ -30,7 +30,7 @@ spec:
           restartPolicy: Never
           containers:
             - name: heartbeat
-              image: amazon/aws-cli:2.44.5
+              image: amazon/aws-cli:2.44.6
               command:
                 - /bin/sh
                 - -c
