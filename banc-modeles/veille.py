@@ -64,6 +64,7 @@ START = time.time()
 with open(os.path.join(HERE, "catalogue.json")) as f:
     CATALOG = json.load(f)
 LIMITS = CATALOG["limites"]
+CACHE = CATALOG["cache"]
 SUITES_VERSION = CATALOG.get("suites", {}).get("version", 1)
 
 
@@ -250,10 +251,59 @@ def k8s(method, path, body=None, raw=False):
     return data.decode("utf-8", "replace") if raw else json.loads(data)
 
 
+# « Directory », not DirectoryOrCreate: with the models' volume not mounted, the
+# job must fail, not download 300 GB onto bob's system disk.
+CACHE_VOLUME = {"name": "cache", "hostPath": {"path": CACHE["chemin"], "type": "Directory"}}
+
+
+def named_repos():
+    """The Hugging Face repos the catalogue names: kept on bob, archived."""
+    return sorted({m["llamacpp"].rsplit(":", 1)[0] for m in CATALOG["modeles"] if "llamacpp" in m})
+
+
+def cache_manifest(name, mode):
+    """A job over the files only: no GPU, no server. « archive » adds the NAS."""
+    arch = CACHE.get("archive") or {}
+    params = {"garder": named_repos(), "jours": CACHE["jours_decouvertes"], "max_go": arch.get("max_go", 0)}
+    volumes = [CACHE_VOLUME, {"name": "scripts", "configMap": {"name": "banc-scripts"}}]
+    mounts = [{"name": "cache", "mountPath": "/cache", "readOnly": mode == "archive"},
+              {"name": "scripts", "mountPath": "/banc", "readOnly": True}]
+    if mode == "archive":
+        volumes.append({"name": "archive", "nfs": {"server": arch["serveur"], "path": arch["chemin"]}})
+        mounts.append({"name": "archive", "mountPath": "/archive"})
+    env = {"BANC_MODE": mode, "BANC_MOTEUR": "llamacpp", "BANC_SOURCE": "", "BANC_PARAMS": json.dumps(params),
+           "NVIDIA_VISIBLE_DEVICES": "void"}
+    return {"apiVersion": "batch/v1", "kind": "Job",
+            "metadata": {"name": name, "namespace": NS, "labels": {"app": "banc-modeles", "banc/mode": mode}},
+            "spec": {"backoffLimit": 0, "activeDeadlineSeconds": 600 if mode == "menage" else 3 * 3600,
+                     "ttlSecondsAfterFinished": 172800,
+                     "template": {"metadata": {"labels": {"app": "banc-modeles"}}, "spec": {
+                         "nodeSelector": {"kubernetes.io/hostname": "bob"}, "restartPolicy": "Never",
+                         "containers": [{"name": "banc", "image": "python:3.13-slim",
+                                         "command": ["python3", "-u", "/banc/banc.py"],
+                                         "env": [{"name": k, "value": v} for k, v in env.items()],
+                                         "volumeMounts": mounts,
+                                         "resources": {"requests": {"cpu": "100m", "memory": "128Mi"}}}],
+                         "volumes": volumes}}}}
+
+
+def cache_job(mode):
+    """Cleanup or archive. A failure never costs the night its measurements,
+    but turns monitor 87 red: a cleanup that stops is a disk that fills."""
+    try:
+        r = run_job({"cle": mode}, mode)
+    except Exception as e:
+        r = {"statut": "echec", "erreurs": [str(e)[:200]]}
+    log(f"{mode}: {json.dumps(r, ensure_ascii=False)}")
+    if r.get("statut") != "ok":
+        LAGS.append(f"{mode} des modèles en échec : {(r.get('erreurs') or ['?'])[-1]}")
+
+
 def manifest(name, item, mode, file=None):
     engine, config = item["moteur"], item["config"]
     params = dict(CATALOG["mesure"], minutes=LIMITS["minutes_par_mesure"],
-                  taille_max_go=item["modele"].get("taille_max_go", LIMITS["taille_max_go"]))
+                  taille_max_go=item["modele"].get("taille_max_go", LIMITS["taille_max_go"]),
+                  libre_min_go=CACHE["libre_min_go"])
     gpu = mode == "mesure"
     cards = config["cartes"] if gpu else "void"
     url = "http://127.0.0.1:11434" if engine == "ollama" else "http://127.0.0.1:8080"
@@ -284,8 +334,7 @@ def manifest(name, item, mode, file=None):
             # llama.cpp has nothing to download itself: the bench does it.
             "initContainers": [] if (mode == "prefetch" and engine == "llamacpp") else [server],
             "containers": [bench],
-            "volumes": [{"name": "cache", "hostPath": {"path": "/var/lib/banc-modeles", "type": "DirectoryOrCreate"}},
-                        {"name": "scripts", "configMap": {"name": "banc-scripts"}}]}
+            "volumes": [CACHE_VOLUME, {"name": "scripts", "configMap": {"name": "banc-scripts"}}]}
     if gpu:
         spec["runtimeClassName"] = "nvidia-cdi"
     deadline = LIMITS["minutes_par_mesure"] * 60 if gpu else 3 * 3600
@@ -299,7 +348,8 @@ def run_job(item, mode, file=None):
     """Creates the Job, waits for it to end, returns the BANC-RESULTAT dict (or a failure)."""
     digest = hashlib.sha1(f"{item['cle']}|{mode}|{time.time()}".encode()).hexdigest()[:8]
     name = f"banc-{mode[:4]}-{NOW:%m%d}-{digest}"
-    k8s("POST", f"/apis/batch/v1/namespaces/{NS}/jobs", manifest(name, item, mode, file))
+    k8s("POST", f"/apis/batch/v1/namespaces/{NS}/jobs",
+        cache_manifest(name, mode) if mode in ("menage", "archive") else manifest(name, item, mode, file))
     log(f"{name}: {mode} {item['cle']}")
     while True:
         time.sleep(10)
@@ -416,6 +466,10 @@ def main():
             if old.get("version") != version:
                 state.setdefault("moteurs", {})[engine] = {"version": version, "date": NOW.isoformat()}
 
+    # 0. Room for tonight's downloads. Only on nights that download: the
+    # cache does not grow on the others.
+    cache_job("menage")
+
     # 1. Downloads, without a GPU, once per (engine, source).
     prefetched, ready = {}, []
     for item in plan:
@@ -429,6 +483,7 @@ def main():
             record(state, index, item, pre)              # final answer, no retry
         else:
             log(f"download failed, retrying next night: {item['cle']} {pre}")
+            LAGS.extend(e for e in pre.get("erreurs", []) if e.startswith("disque plein") and e not in LAGS)
     for item in plan:
         if item["modele"].get("decouvert"):
             state.setdefault("decouverts", {})[item["modele"]["decouvert"]] = NOW.isoformat()
@@ -474,6 +529,8 @@ def main():
         # After « reprise », which returns once the 27B is loaded: the
         # monitor resumes on an Ollama that answers.
         MONITOR_MUTED[0] = not kuma_monitor(pause=False)
+    if CACHE.get("archive"):
+        cache_job("archive")
     SUMMARY[0] = f"{len(ready)} mesures, {failures} en échec"
     if rejected:
         SUMMARY[0] += f", {len(rejected)} modèle(s) non pris en charge"

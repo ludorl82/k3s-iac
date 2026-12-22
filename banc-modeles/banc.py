@@ -21,6 +21,7 @@ import glob
 import json
 import os
 import re
+import shutil
 import statistics
 import subprocess
 import threading
@@ -37,6 +38,7 @@ CONTEXT = int(PARAMS.get("contexte", 8192))
 REPETITIONS = int(PARAMS.get("repetitions", 3))
 TOKENS = int(PARAMS.get("jetons_generes", 256))
 MAX_SIZE_GB = float(PARAMS.get("taille_max_go", 32))
+MIN_FREE_GB = float(PARAMS.get("libre_min_go", 0))
 START = time.time()
 # The Job is killed at `minutes`, and a killed Job loses everything, speed
 # included. The suites stop 5 minutes before: room for the demonstration.
@@ -109,6 +111,14 @@ def download(repo, path, size, dest):
     os.replace(partial, dest)
 
 
+def check_room(to_download):
+    """Refuses a download that would leave less than MIN_FREE_GB: a full disk
+    on bob costs far more than a night without a measurement."""
+    left = (shutil.disk_usage(CACHE).free - to_download) / 1e9
+    if left < MIN_FREE_GB:
+        raise RuntimeError(f"disque plein : il resterait {left:.0f} Go, minimum {MIN_FREE_GB:.0f}")
+
+
 def prefetch():
     if ENGINE == "llamacpp":
         # « Q4_K_M|Q8_0 »: the first quantization present wins. Some repos
@@ -122,11 +132,17 @@ def prefetch():
         size = sum(f.get("size", 0) for f in files)
         if size / 1e9 > MAX_SIZE_GB:
             return result(statut="trop_gros", quant=quant, taille_go=round(size / 1e9, 1))
+        base = f"{CACHE}/gguf/{repo}"
+        missing = sum(f["size"] for f in files if not os.path.exists(f"{base}/{f['path']}"))
+        if missing:
+            check_room(missing)
         for f in files:
             download(repo, f["path"], f["size"], f"{CACHE}/gguf/{repo}/{f['path']}")
         return result(statut="ok", quant=quant, taille_go=round(size / 1e9, 1),
                       fichier=f"gguf/{repo}/{files[0]['path']}")
     wait_for_server(600)
+    # The size is only known once pulled: no room at all, no pull.
+    check_room(0)
     log(f"ollama pull {SOURCE}")
     http("POST", f"{URL}/api/pull", {"model": SOURCE, "stream": False}, timeout=3 * 3600)
     tags = {m["name"]: m for m in http("GET", f"{URL}/api/tags").get("models", [])}
@@ -137,6 +153,77 @@ def prefetch():
     if size / 1e9 > MAX_SIZE_GB:
         return result(statut="trop_gros", quant=quant, taille_go=round(size / 1e9, 1))
     result(statut="ok", quant=quant, taille_go=round(size / 1e9, 1))
+
+
+# --------------------------------------------------------------------------
+# The cache: cleanup and archive (cache modes, no GPU, no server)
+# --------------------------------------------------------------------------
+
+def tree_size(path):
+    return sum(os.path.getsize(os.path.join(d, f)) for d, _, names in os.walk(path) for f in names)
+
+
+def newest(path):
+    """The most recent download in a repo's directory."""
+    return max([os.path.getmtime(os.path.join(d, f)) for d, _, names in os.walk(path) for f in names]
+               or [os.path.getmtime(path)])
+
+
+def cleanup(root, keep, days, now=None):
+    """Deletes the GGUF repos the catalogue does not name, `days` after their
+    last download: a discovered model is measured once and never read again.
+    Only ever looks at gguf/<owner>/<repo>."""
+    if not keep:
+        raise RuntimeError("liste des modèles à garder vide : ménage refusé")
+    now = now or time.time()
+    gone, freed = [], 0
+    for path in sorted(glob.glob(f"{root}/gguf/*/*")):
+        repo = os.path.relpath(path, f"{root}/gguf")
+        if os.path.islink(path) or not os.path.isdir(path) or repo in keep:
+            continue
+        age = (now - newest(path)) / 86400
+        if age < days:
+            continue
+        size = tree_size(path)
+        shutil.rmtree(path)
+        log(f"deleted {repo} ({size / 1e9:.1f} GB, {age:.0f} days)")
+        gone.append(repo)
+        freed += size
+    return gone, round(freed / 1e9, 1)
+
+
+def archive(root, dest, keep, max_gb):
+    """Copies the catalogue's GGUF files to the NAS, once each. Never deletes
+    there; stops at max_gb, the volume is shared with Frigate."""
+    used, copied = tree_size(dest), []
+    for repo in sorted(keep):
+        for d, _, names in os.walk(f"{root}/gguf/{repo}"):
+            for name in sorted(names):
+                src = os.path.join(d, name)
+                out = os.path.join(dest, os.path.relpath(src, root))
+                size = os.path.getsize(src)
+                if name.endswith(".part") or (os.path.exists(out) and os.path.getsize(out) == size):
+                    continue
+                if (used + size) / 1e9 > max_gb:
+                    raise RuntimeError(f"archive pleine : {used / 1e9:.0f} Go sur {max_gb:.0f}")
+                os.makedirs(os.path.dirname(out), exist_ok=True)
+                shutil.copyfile(src, out + ".part")
+                if os.path.getsize(out + ".part") != size:
+                    raise RuntimeError(f"copie incomplète : {name}")
+                os.replace(out + ".part", out)
+                log(f"archived {os.path.relpath(src, root)} ({size / 1e9:.1f} GB)")
+                used += size
+                copied.append(name)
+    return copied
+
+
+def cache_mode(mode):
+    keep = set(PARAMS["garder"])
+    if mode == "menage":
+        gone, freed = cleanup(CACHE, keep, float(PARAMS["jours"]))
+        return result(statut="ok", supprimes=gone, libere_go=freed,
+                      libre_go=round(shutil.disk_usage(CACHE).free / 1e9))
+    return result(statut="ok", archives=archive(CACHE, "/archive", keep, float(PARAMS["max_go"])))
 
 
 # --------------------------------------------------------------------------
@@ -646,9 +733,10 @@ def measure():
 
 
 if __name__ == "__main__":
-    if os.environ.get("BANC_MODE") == "prefetch":
+    MODE = os.environ.get("BANC_MODE")
+    if MODE in ("prefetch", "menage", "archive"):
         try:
-            prefetch()
+            prefetch() if MODE == "prefetch" else cache_mode(MODE)
         except Exception as e:
             result(statut="echec", erreurs=[str(e)[:500]])
     else:

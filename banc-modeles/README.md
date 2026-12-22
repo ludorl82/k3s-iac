@@ -24,7 +24,7 @@ Cronicle 03:30 ──► Job banc-veille (veille.py)
                      │  Hugging Face (recent GGUF from followed authors)
                      │  nothing ──► done, bob untouched
                      ▼
-                   « prefetch » Jobs on bob, WITHOUT a GPU (cache /var/lib/banc-modeles)
+                   « prefetch » Jobs on bob, WITHOUT a GPU (cache /mnt/modeles/banc)
                      │  while the host's Ollama is still serving the chat
                      ▼
                    ssh bob pause    (banc-ctl: stops ollama, 2 h timer)
@@ -70,6 +70,22 @@ before.
 
 Same API for both engines (`/v1/chat/completions`, streamed), temperature 0,
 fixed context (`mesure.contexte`) so the numbers compare.
+
+## The models on disk
+
+bob keeps them on their own volume, `/mnt/modeles` (nixos-iac, `hosts/bob`),
+mounted by the jobs with `type: Directory`: without the volume, a job fails
+instead of filling the system disk. Settings: `cache` in `catalogue.json`.
+
+- **Cleanup**, before each night's downloads: a GGUF repo the catalogue does
+  not name is deleted 30 days after its download. The named ones never are.
+  The results stay in S3. Ollama's blobs are not touched.
+- **Floor**: no download that would leave less than 100 GB free.
+- **Archive**, after the measurements: the named GGUF files are copied to the
+  NAS, once, up to `max_go`. Off while `archive` is null.
+
+A failed cleanup or archive, or a full disk, turns monitor 87 red; the
+measurements go on.
 
 ## Adding a test
 

@@ -4,7 +4,9 @@ import contextlib
 import io
 import json
 import os
+import tempfile
 import unittest
+from unittest import mock
 
 os.environ.update(BANC_MOTEUR="ollama", BANC_SOURCE="qwen3:8b", BANC_URL="http://x")
 import banc  # noqa: E402
@@ -37,6 +39,7 @@ class Files(unittest.TestCase):
 class Quantization(unittest.TestCase):
     def test_ollama_quantization_is_recorded(self):
         banc.wait_for_server = lambda t: 0
+        self.enterContext(mock.patch.object(banc, "CACHE", "/"))
         banc.http = lambda m, url, *a, **k: {"models": [
             {"name": "qwen3:8b", "size": 5e9, "details": {"quantization_level": "Q4_K_M"}}]}
         out = io.StringIO()
@@ -76,6 +79,67 @@ class Plan(unittest.TestCase):
         again = {i["modele"]["id"] for i in veille.make_plan(state)[1]}
         self.assertFalse(again & {"qwen4-35b-a3b-q6", "qwen38-27b-q6", "hf-new"})
         self.assertNotIn("3x3060-1x3050", {i["config"]["id"] for i in veille.make_plan(state)[1]})
+
+
+class Cache(unittest.TestCase):
+    NOW = 1_800_000_000
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = tmp.name
+
+    def put(self, path, days):
+        p = f"{self.root}/{path}"
+        os.makedirs(os.path.dirname(p), exist_ok=True)
+        with open(p, "w") as f:
+            f.write("x" * 10)
+        os.utime(p, (self.NOW - days * 86400,) * 2)
+        return p
+
+    def test_cleanup(self):
+        kept = [self.put("gguf/unsloth/Named/a.gguf", 90), self.put("gguf/ggml-org/Recent/a.gguf", 29),
+                self.put("ollama/blobs/sha256-x", 90)]
+        both = [self.put("gguf/ggml-org/Mixed/old.gguf", 90), self.put("gguf/ggml-org/Mixed/sub/new.gguf", 2)]
+        old = self.put("gguf/ggml-org/Old/Q8/a.gguf", 31)
+        gone, _ = banc.cleanup(self.root, {"unsloth/Named"}, 30, self.NOW)
+        self.assertEqual(gone, ["ggml-org/Old"])
+        self.assertFalse(os.path.exists(old))
+        self.assertTrue(all(os.path.exists(p) for p in kept + both))
+
+    def test_cleanup_refuses_an_empty_keep_list(self):
+        old = self.put("gguf/a/b/c.gguf", 90)
+        with self.assertRaises(RuntimeError):
+            banc.cleanup(self.root, set(), 30, self.NOW)
+        self.assertTrue(os.path.exists(old))
+
+    def test_archive_copies_named_models_once_and_stops_at_the_cap(self):
+        self.put("gguf/unsloth/Named/a.gguf", 1)
+        self.put("gguf/ggml-org/Other/b.gguf", 1)
+        dest = f"{self.root}/nas"
+        os.makedirs(dest)
+        self.assertEqual(banc.archive(self.root, dest, {"unsloth/Named"}, 1), ["a.gguf"])
+        self.assertEqual(banc.archive(self.root, dest, {"unsloth/Named"}, 1), [])
+        self.assertFalse(os.path.exists(f"{dest}/gguf/ggml-org"))
+        with self.assertRaises(RuntimeError):
+            banc.archive(self.root, dest, {"ggml-org/Other"}, 15 / 1e9)
+
+    def test_no_download_without_room(self):
+        with mock.patch.multiple(banc, CACHE=self.root, MIN_FREE_GB=1e9), self.assertRaisesRegex(RuntimeError, "disque plein"):
+            banc.check_room(0)
+
+    def test_manifests(self):
+        self.assertIn("unsloth/Qwen4-35B-A3B-GGUF", veille.named_repos())
+        self.assertNotIn("nvidia", json.dumps(veille.cache_manifest("x", "menage")).replace("NVIDIA", ""))
+        model = next(m for m in veille.CATALOG["modeles"] if "llamacpp" in m)
+        item = {"moteur": "llamacpp", "config": veille.CATALOG["configs"][0], "modele": model, "image": "i"}
+        for m in (veille.cache_manifest("x", "menage"), veille.manifest("x", item, "mesure", "f")):
+            self.assertIn(veille.CACHE_VOLUME, m["spec"]["template"]["spec"]["volumes"])
+        nas = {"archive": {"serveur": "nas", "chemin": "/modeles", "max_go": 1000}}
+        self.enterContext(mock.patch.dict(veille.CACHE, nas))
+        spec = veille.cache_manifest("x", "archive")["spec"]["template"]["spec"]
+        self.assertEqual(spec["volumes"][-1]["nfs"], {"server": "nas", "path": "/modeles"})
+        self.assertTrue(spec["containers"][0]["volumeMounts"][0]["readOnly"])
 
 
 if __name__ == "__main__":
