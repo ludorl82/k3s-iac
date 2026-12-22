@@ -34,7 +34,7 @@ spec:
       runtimeClassName: nvidia-cdi
       containers:
         - name: entraineur
-          image: tensorflow/tensorflow:2.22.0-gpu
+          image: tensorflow/tensorflow:2.22.1-gpu
           command:
             - bash
             - -c
