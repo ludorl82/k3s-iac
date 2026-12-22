@@ -57,6 +57,13 @@
     "minutes_par_mesure": 20,
     "taille_max_go": 32
   },
+  "cache": {
+    "_doc": "The models on bob. A discovered model is deleted after jours_decouvertes; the models named above never are. Under libre_min_go, nothing is downloaded. « archive »: NFS copy of the named models, off while null: { \"serveur\": \"…\", \"chemin\": \"/modeles\", \"max_go\": 1000 }.",
+    "chemin": "/mnt/modeles/banc",
+    "jours_decouvertes": 30,
+    "libre_min_go": 100,
+    "archive": { "serveur": "172.16.10.65", "chemin": "/modeles", "max_go": 1000 }
+  },
   "suites": { "_version": "Raise it when a suite is added or changed: every « reference » model is measured again, once, on the current engines. 1 = before 2026-12-21.", "version": 2 },
   "mesure": {
     "contexte": 8192,
