@@ -5,6 +5,13 @@ run on a gamer's card?** bob has three 12 GB RTX 3060. Each model is
 measured twice: on **one** card (`1x3060`, the gamer's card) and on all
 **three** (`3x3060`, 36 GB).
 
+Since 2026-12-18 bob holds a fourth card, an RTX 3050 8 GB (index 2). The two
+configs therefore name their cards (`NVIDIA_VISIBLE_DEVICES` = `0` and `0,1,3`)
+instead of `all`, so that `3x3060` stays three 3060s and the numbers stay
+comparable from week to week. The indices follow PCI order: check them with
+`nvidia-smi --query-gpu=index,pci.bus_id,name --format=csv` whenever a card is
+added, moved or removed, and update `catalogue.json` in the same change.
+
 ## How a night goes
 
 ```

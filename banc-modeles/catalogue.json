@@ -14,7 +14,7 @@
   },
   "configs": [
     { "id": "1x3060", "cartes": "0", "libelle": "une seule RTX 3060 12 Go (une carte de gamer)" },
-    { "id": "3x3060", "cartes": "all", "libelle": "les trois RTX 3060 de bob (36 Go)" }
+    { "id": "3x3060", "cartes": "0,1,3", "libelle": "les trois RTX 3060 de bob (36 Go), sans la RTX 3050" }
   ],
   "modeles": [
     { "id": "qwen4-35b-a3b", "reference": true, "ollama": "qwen4:35b-a3b-q4_K_M",
