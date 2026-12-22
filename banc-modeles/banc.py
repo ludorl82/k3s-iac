@@ -63,6 +63,13 @@ def http(method, url, body=None, timeout=60, headers=None):
 # Download (prefetch mode)
 # --------------------------------------------------------------------------
 
+# Companion files that carry a quantization in their name without being the
+# model: image projectors, and the small draft models of speculative decoding.
+# On 2026-12-22 the bench loaded dflash-Muse-Glimmer-1.5-30B-Q4_K_M.gguf (1.9 GB)
+# instead of the 30B, and published « does not fit ».
+COMPANION = re.compile(r"mmproj|(^|/)(mtp|dflash|draft|eagle\d*)[-_./]", re.I)
+
+
 def gguf_files(repo, quant):
     """The files of the Hugging Face repo that carry the requested
     quantization (a single file, or every part of a split GGUF). The
@@ -70,7 +77,7 @@ def gguf_files(repo, quant):
     tree = http("GET", f"https://huggingface.co/api/models/{repo}/tree/main?recursive=true")
     pattern = re.compile(rf"[-_.]{re.escape(quant)}(-\d{{5}}-of-\d{{5}})?\.gguf$", re.I)
     found = [f for f in tree if f.get("type") == "file" and pattern.search(f["path"])
-             and "mmproj" not in f["path"].lower()]
+             and not COMPANION.search(f["path"])]
     if not found:
         return []
     groups = {}
@@ -122,11 +129,14 @@ def prefetch():
     wait_for_server(600)
     log(f"ollama pull {SOURCE}")
     http("POST", f"{URL}/api/pull", {"model": SOURCE, "stream": False}, timeout=3 * 3600)
-    sizes = {m["name"]: m["size"] for m in http("GET", f"{URL}/api/tags").get("models", [])}
-    size = sizes.get(SOURCE) or sizes.get(SOURCE + ":latest") or 0
+    tags = {m["name"]: m for m in http("GET", f"{URL}/api/tags").get("models", [])}
+    tag = tags.get(SOURCE) or tags.get(SOURCE + ":latest") or {}
+    size = tag.get("size") or 0
+    # « qwen3:8b » does not say its quantization, Ollama does (Q4_K_M, MXFP4…).
+    quant = (tag.get("details") or {}).get("quantization_level") or None
     if size / 1e9 > MAX_SIZE_GB:
-        return result(statut="trop_gros", taille_go=round(size / 1e9, 1))
-    result(statut="ok", taille_go=round(size / 1e9, 1))
+        return result(statut="trop_gros", quant=quant, taille_go=round(size / 1e9, 1))
+    result(statut="ok", quant=quant, taille_go=round(size / 1e9, 1))
 
 
 # --------------------------------------------------------------------------

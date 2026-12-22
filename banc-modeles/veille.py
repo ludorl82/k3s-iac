@@ -491,7 +491,9 @@ def main():
 STATUSES = {"ok", "ne_rentre_pas", "trop_gros", "echec", "introuvable"}
 NAME_OK = re.compile(r"^[a-z0-9][a-z0-9._-]{0,80}$")
 VERSION_OK = re.compile(r"^[0-9a-z][0-9a-z.]{0,30}$")
-QUANT_OK = re.compile(r"^[A-Za-z0-9_]{1,20}$")
+# The hyphen is for unsloth's « UD-Q4_K_XL »: without it, the public file
+# dropped the quantization of the lab's own chat model.
+QUANT_OK = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]{0,19}$")
 SCORE_OK = re.compile(r"^\d{1,3}/\d{1,3}$")
 NUMBERS = ("taille_go", "part_gpu", "decode_jps", "prefill_jps", "ttft_court_s", "chargement_s",
            "vram_pic_total_mio")
