@@ -66,7 +66,10 @@ class Plan(unittest.TestCase):
     def test_four_cards_only_on_request(self):
         _, plan = veille.make_plan({})
         four = [i["cle"] for i in plan if i["config"]["id"] == "3x3060-1x3050"]
-        self.assertEqual(four, ["llamacpp|v1|qwen4-35b-a3b|3x3060-1x3050"])
+        named = {f"llamacpp|v1|{m['id']}|3x3060-1x3050" for m in veille.CATALOG["modeles"]
+                 if "3x3060-1x3050" in m.get("configs", [])}
+        self.assertEqual(set(four), named)
+        self.assertIn("llamacpp|v1|qwen4-35b-a3b-q8|3x3060-1x3050", four)
         self.assertEqual({i["config"]["id"] for i in plan if i["modele"]["id"] == "hf-new"}, {"1x3060", "3x3060"})
 
     def test_keys_are_unique(self):
@@ -106,6 +109,36 @@ class Cache(unittest.TestCase):
         self.assertEqual(gone, ["ggml-org/Old"])
         self.assertFalse(os.path.exists(old))
         self.assertTrue(all(os.path.exists(p) for p in kept + both))
+
+    def test_a_measured_one_off_leaves_the_others_in_place(self):
+        q4, q8 = (self.put(f"gguf/unsloth/M/M-{q}.gguf", 1) for q in ("Q4_K_M", "Q8_0"))
+        part = self.put("gguf/unsloth/M/Q8_0/M-Q8_0-00001-of-00002.gguf", 1)
+        xl = self.put("gguf/unsloth/M/M-UD-Q8_K_XL.gguf", 1)
+        other = self.put("gguf/unsloth/N/N-Q8_0.gguf", 1)
+        gone, _ = banc.drop_measured(self.root, ["unsloth/M:Q8_0", "unsloth/Absent:Q8_0"])
+        self.assertEqual(len(gone), 2)
+        self.assertFalse(os.path.exists(q8) or os.path.exists(part))
+        self.assertTrue(all(os.path.exists(p) for p in (q4, xl, other)))
+
+    def test_one_offs_go_once_measured_and_no_kept_model_shares_their_file(self):
+        todo, over = veille.one_offs({})
+        self.assertEqual(over, [])
+        self.assertEqual(len(todo), len(set(todo)))
+        kept = {m["llamacpp"] for m in veille.CATALOG["modeles"] if "llamacpp" in m and not m.get("ponctuel")}
+        self.assertFalse(kept & set(todo))
+        for m in veille.CATALOG["modeles"]:
+            if m.get("ponctuel"):
+                self.assertEqual(len(m["configs"]), 1, m["id"])
+        inkling = "ggml-org/Inkling-2-Mini-GGUF"
+        env = lambda measured: json.loads(next(e["value"] for e in veille.cache_manifest("x", "menage", measured)
+            ["spec"]["template"]["spec"]["containers"][0]["env"] if e["name"] == "BANC_PARAMS"))
+        # Measured on three cards in November: still to do on four.
+        before = env({"llamacpp|b1|hf-inkling-2-mini|3x3060": "x"})
+        self.assertIn(inkling, before["garder"])
+        self.assertEqual(before["mesures"], [])
+        after = env({"llamacpp|b1|hf-inkling-2-mini|3x3060-1x3050": "x"})
+        self.assertNotIn(inkling, after["garder"])
+        self.assertEqual(after["mesures"], [inkling + ":Q8_0"])
 
     def test_cleanup_refuses_an_empty_keep_list(self):
         old = self.put("gguf/a/b/c.gguf", 90)
