@@ -54,5 +54,29 @@ class Quantization(unittest.TestCase):
             self.assertNotIn("quant", veille.public_row({**row, "quant": q}))
 
 
+class Plan(unittest.TestCase):
+    def setUp(self):
+        veille.version_to_measure = lambda engine, state: "v1"
+        veille.discoveries = lambda state: [{"id": "hf-new", "llamacpp": "o/r:Q4_K_M"}]
+        veille.LIMITS = {**veille.LIMITS, "mesures_par_nuit": 999}
+
+    def test_four_cards_only_on_request(self):
+        _, plan = veille.make_plan({})
+        four = [i["cle"] for i in plan if i["config"]["id"] == "3x3060-1x3050"]
+        self.assertEqual(four, ["llamacpp|v1|qwen4-35b-a3b|3x3060-1x3050"])
+        self.assertEqual({i["config"]["id"] for i in plan if i["modele"]["id"] == "hf-new"}, {"1x3060", "3x3060"})
+
+    def test_keys_are_unique(self):
+        keys = [i["cle"] for i in veille.make_plan({})[1]]
+        self.assertEqual(len(keys), len(set(keys)))
+
+    def test_a_trial_is_measured_once(self):
+        state = {"mesures": {i["cle"]: "x" for i in veille.make_plan({})[1]}}
+        veille.version_to_measure = lambda engine, state: "v2"
+        again = {i["modele"]["id"] for i in veille.make_plan(state)[1]}
+        self.assertFalse(again & {"qwen4-35b-a3b-q6", "qwen38-27b-q6", "hf-new"})
+        self.assertNotIn("3x3060-1x3050", {i["config"]["id"] for i in veille.make_plan(state)[1]})
+
+
 if __name__ == "__main__":
     unittest.main()
