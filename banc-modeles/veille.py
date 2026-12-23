@@ -263,6 +263,31 @@ def k8s(method, path, body=None, raw=False):
 CACHE_VOLUME = {"name": "cache", "hostPath": {"path": CACHE["chemin"], "type": "Directory"}}
 
 
+RELIEF = "/apis/apps/v1/namespaces/qwen-relief/deployments/qwen-relief"
+
+
+def start_relief(wait_s=240):
+    """Starts the site's relief model and waits until it answers, BEFORE qwen4
+    is stopped: the chat goes from one to the other without a gap. Its
+    controller (qwen-relief/controller.py) stops it once qwen4 is back. A relief
+    model that does not start never blocks the bench: the chat makes do with
+    its away lines, as it did before there was one."""
+    try:
+        k8s("PUT", f"{RELIEF}/scale", {
+            "apiVersion": "autoscaling/v1", "kind": "Scale",
+            "metadata": {"name": "qwen-relief", "namespace": "qwen-relief"}, "spec": {"replicas": 1}})
+        deadline = time.time() + wait_s
+        while time.time() < deadline:
+            if k8s("GET", RELIEF).get("status", {}).get("readyReplicas"):
+                log("relief model ready")
+                return True
+            time.sleep(5)
+        log(f"relief model not ready after {wait_s} s, going on without it")
+    except OSError as e:
+        log(f"relief model not started, going on without it: {e}")
+    return False
+
+
 def named_repos():
     """The Hugging Face repos the catalogue names: kept on bob, archived.
     Not the one-off models (« ponctuel »): see one_offs."""
@@ -557,6 +582,7 @@ def main():
     failures = 0
     rejected = {}       # (engine, version, model) → non_supporte result
     wait_for_lease()
+    start_relief()
     kuma_monitor(pause=True)
     try:
         start_vram = ssh_bob("pause")

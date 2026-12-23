@@ -110,6 +110,22 @@ class Plan(unittest.TestCase):
         self.assertNotIn("3x3060-1x3050", {i["config"]["id"] for i in veille.make_plan(state)[1]})
 
 
+class Relief(unittest.TestCase):
+    def start(self, answers):
+        with mock.patch.object(veille, "k8s", side_effect=answers) as api, \
+                mock.patch.object(veille.time, "sleep"):
+            return veille.start_relief(), api
+
+    def test_it_waits_until_the_relief_model_answers(self):
+        up, api = self.start([{}, {"status": {}}, {"status": {"readyReplicas": 1}}])
+        self.assertTrue(up)
+        method, path, body = api.call_args_list[0].args
+        self.assertEqual((method, path.rsplit("/", 1)[1], body["spec"]), ("PUT", "scale", {"replicas": 1}))
+
+    def test_a_refusal_does_not_stop_the_bench(self):
+        self.assertFalse(self.start([OSError("403")])[0])
+
+
 class Cache(unittest.TestCase):
     NOW = 1_800_000_000
 

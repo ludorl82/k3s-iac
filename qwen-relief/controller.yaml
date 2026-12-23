@@ -1,0 +1,92 @@
+# Starts and stops the relief model: see controller.py for when and why.
+#
+# Secret of this namespace, created out of band (secrets doctrine):
+#   qwen-relief-kuma  key push-url -- Kuma push monitor of the relief. Optional:
+#                                     without it the controller works, unwatched.
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: relief-controller
+  namespace: qwen-relief
+---
+# One Deployment, its state and its replicas: nothing else.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: relief-scaler
+  namespace: qwen-relief
+rules:
+  - apiGroups: ["apps"]
+    resources: ["deployments"]
+    resourceNames: ["qwen-relief"]
+    verbs: ["get"]
+  - apiGroups: ["apps"]
+    resources: ["deployments/scale"]
+    resourceNames: ["qwen-relief"]
+    verbs: ["update"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: relief-scaler
+  namespace: qwen-relief
+subjects:
+  - kind: ServiceAccount
+    name: relief-controller
+    namespace: qwen-relief
+  # The bench starts the relief model before it stops qwen4 (veille.py).
+  - kind: ServiceAccount
+    name: banc-veille
+    namespace: banc-modeles
+roleRef:
+  kind: Role
+  name: relief-scaler
+  apiGroup: rbac.authorization.k8s.io
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: relief-controller
+  namespace: qwen-relief
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate  # two of them would count each on its own
+  selector:
+    matchLabels:
+      app: relief-controller
+  template:
+    metadata:
+      labels:
+        app: relief-controller
+    spec:
+      serviceAccountName: relief-controller
+      # Never on bob: it has to outlive bob.
+      affinity:
+        nodeAffinity:
+          requiredDuringSchedulingIgnoredDuringExecution:
+            nodeSelectorTerms:
+              - matchExpressions:
+                  - { key: kubernetes.io/hostname, operator: NotIn, values: [bob] }
+      containers:
+        - name: controller
+          image: python:3.15-alpine
+          command: ["python3", "/app/controller.py"]
+          env:
+            - name: KUMA_PUSH_URL
+              valueFrom: { secretKeyRef: { name: qwen-relief-kuma, key: push-url, optional: true } }
+          volumeMounts:
+            - { name: script, mountPath: /app, readOnly: true }
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            runAsNonRoot: true
+            runAsUser: 65534
+            capabilities: { drop: [ALL] }
+          resources:
+            requests: { cpu: 10m, memory: 32Mi }
+            limits: { memory: 96Mi }
+      volumes:
+        - name: script
+          configMap:
+            name: relief-controller
