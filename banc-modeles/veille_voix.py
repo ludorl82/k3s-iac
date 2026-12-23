@@ -6,6 +6,9 @@ first, then what is new on Hugging Face. One Job per model (voix-job.json,
 stt.py inside). Nothing stops for it, and a failure here never stops the chat
 bench: step() catches everything.
 
+The models and the clips are kept on the NAS and taken from there first, and
+the node's cache cleans itself (voix_cache.py).
+
 State in the bench's bucket: voix-etat.json (what was tried) and
 voix-index.json (every result).
 """
@@ -71,18 +74,32 @@ def plan(cat, state, found):
     return wanted[:cat["veille"]["par_nuit"]]
 
 
-def manifest(model, set_name, node, now):
+def archive():
+    """Where the NAS copy lives: the chat bench's own archive (catalogue.json)."""
+    with open(os.path.join(HERE, "catalogue.json")) as f:
+        return json.load(f)["cache"].get("archive")
+
+
+def manifest(model, set_name, node, now, nas=False, script="stt", mode=""):
+    """The Job of one run. `nas`: mount the archive; only when the NAS
+    answers, a pod whose NFS server is down never starts."""
     with open(os.path.join(HERE, "voix-job.json")) as f:
         text = f.read()
-    digest = hashlib.sha1(f"{key(model, set_name)}|{now.isoformat()}".encode()).hexdigest()[:8]
-    for mark, value in {"@ID@": f"{now:%m%d}-{digest}", "@SCRIPT@": "stt", "@MODELE@": model["id"], "@JEU@": set_name,
-                        "@NOEUD@": node, "@CARTES@": "all"}.items():
+    digest = hashlib.sha1(f"{script}|{mode}|{key(model, set_name)}|{now.isoformat()}".encode()).hexdigest()[:8]
+    for mark, value in {"@ID@": f"{now:%m%d}-{digest}", "@SCRIPT@": script, "@MODELE@": model["id"], "@JEU@": set_name,
+                        "@NOEUD@": node, "@CARTES@": "void" if mode == "menage" else "all"}.items():
         text = text.replace(mark, value)
     job = json.loads(text)
+    spec = job["spec"]["template"]["spec"]
+    env = spec["containers"][0]["env"]
     if model.get("decouvert"):
         # Not in the catalogue the Job mounts: the whole entry goes with it.
-        env = job["spec"]["template"]["spec"]["containers"][0]["env"]
         next(e for e in env if e["name"] == "VOIX_MODELE")["value"] = json.dumps(model, ensure_ascii=False)
+    if mode:
+        env.append({"name": "VOIX_MODE", "value": mode})
+    if nas and archive():
+        spec["volumes"].append({"name": "archive", "nfs": {"server": archive()["serveur"], "path": archive()["chemin"]}})
+        spec["containers"][0]["volumeMounts"].append({"name": "archive", "mountPath": "/archive"})
     return job
 
 
@@ -108,12 +125,24 @@ def step(v):
         todo = plan(cat, state, found)
         for m in todo:
             v.log(f"speech, planned: {m['id']} ({m['depot']})")
-        if not todo or v.PLAN_ONLY:
+        watch = cat["veille"]
+        if v.PLAN_ONLY:
+            return []
+        nas = bool(archive()) and v.nas_answers()
+        if not todo:
+            # Every run cleans the node's cache; on quiet weeks, a run for that alone.
+            last = state.get("menage", "")
+            if not last or v.NOW - dt.datetime.fromisoformat(last) > dt.timedelta(days=watch["menage_jours"]):
+                r = v.run_job_raw(manifest({"id": "menage", "revision": ""}, "", watch["noeud"], v.NOW, nas, mode="menage"),
+                                  "STT-RESULTAT ") or {}
+                v.log(f"speech, cleanup: {json.dumps(r, ensure_ascii=False)}")
+                if r.get("statut") == "ok":
+                    state["menage"] = v.NOW.isoformat(timespec="seconds")
+                    v.s3_write("voix-etat.json", state)
             return []
         index, night = v.s3_read("voix-index.json", []), []
-        watch = cat["veille"]
         for m in todo:
-            job = manifest(m, watch["jeu"], watch["noeud"], v.NOW)
+            job = manifest(m, watch["jeu"], watch["noeud"], v.NOW, nas)
             r = v.run_job_raw(job, "STT-RESULTAT ") or {"modele": m["id"], "depot": m["depot"], "jeu": watch["jeu"],
                                                          "statut": "echec", "erreur": "aucun résultat dans le journal"}
             r["date"] = v.NOW.isoformat(timespec="seconds")
@@ -121,6 +150,7 @@ def step(v):
             index.append(r)
             night.append(r)
             state.setdefault("mesures", {})[key(m, watch["jeu"])] = {"date": r["date"], "statut": r.get("statut")}
+            state["menage"] = r["date"]
             if m.get("decouvert"):
                 state.setdefault("decouverts", {})[m["depot"]] = r["date"]
             v.s3_write("voix-index.json", index)
@@ -131,3 +161,17 @@ def step(v):
     except Exception as e:
         v.log(f"speech: step failed, the chat bench goes on: {e!r}")
         return []
+
+
+if __name__ == "__main__":
+    # By hand: python3 veille_voix.py stt|tts <model id> [set] [menage] | kubectl create -f -
+    # The Job the watch would create, NAS included (so: only while the NAS is up).
+    import sys
+    script, model_id, *rest = sys.argv[1:]
+    with open(os.path.join(HERE, f"{script}-catalogue.json")) as f:
+        models = {m["id"]: m for m in json.load(f)["modeles"]}
+    watch = catalogue()["veille"]
+    model = models.get(model_id) or {"id": model_id, "revision": ""}
+    print(json.dumps(manifest(dict(model, revision=model.get("revision", "")), rest[0] if rest else watch["jeu"],
+                              watch["noeud"], dt.datetime.now(dt.timezone.utc), nas=True, script=script,
+                              mode=rest[1] if len(rest) > 1 else "")))

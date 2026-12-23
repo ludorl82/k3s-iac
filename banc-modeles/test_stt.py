@@ -3,12 +3,16 @@ catalogues (stdlib only)."""
 import datetime as dt
 import json
 import os
+import shutil
 import sys
+import tempfile
+import time
 import unittest
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import stt  # noqa: E402
 import veille_voix  # noqa: E402
+import voix_cache  # noqa: E402
 
 
 class Numbers(unittest.TestCase):
@@ -152,10 +156,91 @@ class Watch(unittest.TestCase):
         self.assertEqual((env["VOIX_JEU"], box["command"][-1]), ("cv-qc-v1", "/banc/stt.py"))
         self.assertRegex(job["metadata"]["name"], r"^[a-z0-9-]{1,50}$")
         self.assertNotIn("@", json.dumps(job))
+        self.assertEqual(len(job["spec"]["template"]["spec"]["volumes"]), 2)       # no NAS unless asked
+
+    def test_the_nas_is_mounted_only_when_asked_and_cleanup_takes_no_card(self):
+        job = veille_voix.manifest({"id": "menage", "revision": ""}, "", "vega", self.NOW, nas=True, mode="menage")
+        spec = job["spec"]["template"]["spec"]
+        env = {e["name"]: e["value"] for e in spec["containers"][0]["env"]}
+        self.assertEqual((env["VOIX_MODE"], env["NVIDIA_VISIBLE_DEVICES"]), ("menage", "void"))
+        self.assertEqual(spec["volumes"][-1]["nfs"]["path"], "/modeles")
+        self.assertEqual(spec["containers"][0]["volumeMounts"][-1]["mountPath"], "/archive")
 
     def test_a_result_line(self):
         self.assertEqual(veille_voix.line({"modele": "m", "statut": "ok", "wer": 0.0696, "delai_median_s": 0.077,
                                            "vram_pic_mio": 1286}), "m : 7,0 % d'erreur, 0,077 s par phrase, 1,3 Go")
+
+
+class Cache(unittest.TestCase):
+    """The node's cache and its NAS copy, on two temporary folders."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        voix_cache.CACHE, voix_cache.ARCHIVE = self.tmp.name + "/cache", self.tmp.name + "/archive/voix"
+        os.makedirs(self.tmp.name + "/archive")
+        self.unit = voix_cache.hf_unit("acme/Parole-1")
+        self.make(self.unit)
+
+    def make(self, unit, days_ago=0):
+        # The way Hugging Face lays a model out: snapshot -> the model's blobs -> the shared store.
+        root, name = f"{voix_cache.CACHE}/{unit}", unit.replace("/", "-")
+        os.makedirs(f"{root}/blobs")
+        os.makedirs(f"{root}/snapshots/rev")
+        os.makedirs(f"{voix_cache.CACHE}/hf/hub/blobs/ab", exist_ok=True)
+        with open(f"{voix_cache.CACHE}/hf/hub/blobs/ab/{name}", "w") as f:
+            f.write("x" * 1000)
+        os.symlink(f"{voix_cache.CACHE}/hf/hub/blobs/ab/{name}", f"{root}/blobs/poids")
+        os.symlink("../../blobs/poids", f"{root}/snapshots/rev/model.safetensors")
+        voix_cache.touch(unit)
+        old = time.time() - days_ago * 86400
+        os.utime(f"{voix_cache.CACHE}/{unit}/.utilise", (old, old))
+
+    def test_kept_once_then_taken_from_the_nas(self):
+        self.assertTrue(voix_cache.keep(self.unit, 1))
+        self.assertFalse(voix_cache.keep(self.unit, 1))                       # already there
+        self.assertFalse(voix_cache.restore(self.unit))                       # the node has it
+        shutil.rmtree(f"{voix_cache.CACHE}/{self.unit}")
+        self.assertTrue(voix_cache.restore(self.unit))
+        weights = f"{voix_cache.CACHE}/{self.unit}/snapshots/rev/model.safetensors"
+        self.assertFalse(os.path.islink(weights))                             # the weights themselves, not a link
+        self.assertEqual(os.path.getsize(weights), 1000)
+        self.assertEqual(voix_cache.size(f"{voix_cache.ARCHIVE}/{self.unit}"), 1000)   # once, not per link
+        self.assertFalse(os.path.exists(f"{voix_cache.CACHE}/{self.unit}/.complet"))
+
+    def test_an_interrupted_copy_is_not_a_copy(self):
+        shutil.copytree(f"{voix_cache.CACHE}/{self.unit}", f"{voix_cache.ARCHIVE}/{self.unit}")
+        shutil.rmtree(f"{voix_cache.CACHE}/{self.unit}")
+        self.assertFalse(voix_cache.restore(self.unit))                       # no « .complet »
+
+    def test_the_archive_has_a_ceiling(self):
+        self.assertFalse(voix_cache.keep(self.unit, 0.0000001))
+        self.assertFalse(voix_cache.archived(self.unit))
+
+    def test_without_the_nas_nothing_breaks(self):
+        shutil.rmtree(self.tmp.name + "/archive")
+        self.assertFalse(voix_cache.keep(self.unit, 1))
+        self.assertFalse(voix_cache.restore("jeux/absent"))
+
+    def test_cleanup(self):
+        self.make("jeux/archive-vieux", days_ago=8)
+        voix_cache.keep("jeux/archive-vieux", 1)
+        self.make("jeux/pas-archive", days_ago=8)
+        self.make("deps/vieilles", days_ago=31)
+        self.make("fichiers/acme/ce-soir", days_ago=40)
+        gone = voix_cache.cleanup(7, 30, spare=("fichiers/acme/ce-soir",))
+        # A NAS copy and a week without use; or a month without use. Never tonight's own.
+        self.assertEqual(gone, ["deps/vieilles", "jeux/archive-vieux"])
+        self.assertTrue(voix_cache.archived("jeux/archive-vieux"))            # the NAS copy stays
+        self.assertEqual(voix_cache.units(), ["fichiers/acme/ce-soir", self.unit, "jeux/pas-archive"])
+
+    def test_cleanup_empties_the_shared_store_of_what_nothing_points_to(self):
+        self.make(voix_cache.hf_unit("acme/Vieux"), days_ago=40)
+        store = f"{voix_cache.CACHE}/hf/hub/blobs/ab"
+        for f in os.listdir(store):
+            os.utime(f"{store}/{f}", (time.time() - 2 * 86400,) * 2)
+        self.assertEqual(voix_cache.cleanup(7, 30), [voix_cache.hf_unit("acme/Vieux")])
+        self.assertEqual(os.listdir(store), [self.unit.replace("/", "-")])
 
 
 if __name__ == "__main__":

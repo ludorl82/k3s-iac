@@ -12,6 +12,11 @@ asks: word error rate against the reference, time taken, video memory.
                a folder of <id>.wav + <id>.json ({"dit": ...}) under /jeux, or
                a model of the synthesis bench (its sentences, read back)
   VOIX_CLIPS   optional: only the first N clips (a trial)
+  VOIX_MODE    « menage »: only the cleanup of the node's cache, no measurement
+
+The model and the clips are taken from the NAS when it has them, copied there
+after a good run, and the node's cache is cleaned at every start
+(voix_cache.py, « cache » in stt-catalogue.json).
 
 The result comes out on ONE line « STT-RESULTAT {json} »; every transcript is
 kept next to it in /cache/resultats. Strings in the result stay in French,
@@ -31,6 +36,9 @@ import sys
 import time
 import unicodedata
 import urllib.request
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import voix_cache  # noqa: E402
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 CACHE = os.environ.get("STT_CACHE", "/cache")
@@ -280,6 +288,10 @@ def result(**fields):
 def main():
     with open(os.path.join(HERE, "stt-catalogue.json")) as f:
         catalogue = json.load(f)
+    rules = catalogue["cache"]
+    if os.environ.get("VOIX_MODE") == "menage":
+        return result(statut="ok", menage=voix_cache.cleanup(rules["jours_si_archive"], rules["jours_sinon"]),
+                      nas=voix_cache.nas())
     wanted = os.environ["VOIX_MODELE"]
     model = json.loads(wanted) if wanted.startswith("{") else next(m for m in catalogue["modeles"] if m["id"] == wanted)
     set_name = os.environ["VOIX_JEU"]
@@ -287,11 +299,16 @@ def main():
             "noeud": os.environ.get("VOIX_NOEUD", "")}
     # The libraries live in the node's cache, one folder per list of versions.
     deps = f"{CACHE}/deps/" + hashlib.sha256(json.dumps([catalogue["image"], catalogue["deps"]]).encode()).hexdigest()[:12]
+    unit, set_unit = voix_cache.hf_unit(model["depot"]), f"jeux/{set_name}"
+    voix_cache.cleanup(rules["jours_si_archive"], rules["jours_sinon"], spare=(unit, set_unit, os.path.relpath(deps, CACHE)))
+    base["du_nas"] = voix_cache.restore(unit)
+    voix_cache.restore(set_unit)
     if not os.path.exists(deps + "/ok"):
         log(f"installing {catalogue['deps']}")
         subprocess.run([sys.executable, "-m", "pip", "install", "--quiet", "--no-cache-dir", "--root-user-action=ignore",
                         "--target", deps, *catalogue["deps"]], check=True)
         open(deps + "/ok", "w").close()
+    voix_cache.touch(os.path.relpath(deps, CACHE))
     sys.path.insert(0, deps)
     os.environ.setdefault("HF_HOME", f"{CACHE}/hf")
     clips = load_set(set_name, catalogue)[:int(os.environ.get("VOIX_CLIPS") or 10**9)]
@@ -343,6 +360,17 @@ def main():
     conditions = sorted({r["condition"] for r in rows} - {""})
     if len(conditions) > 1:
         out["par_condition"] = {c: score([r for r in rows if r["condition"] == c]) for c in conditions}
+    voix_cache.touch(unit)
+    voix_cache.touch(set_unit)
+    if not model.get("decouvert"):
+        # A model the watch found stays on the node, and goes with the cleanup.
+        try:
+            out["archive"] = voix_cache.keep(unit, rules["archive_max_go"])
+            if set_name in catalogue["jeux"]:
+                voix_cache.keep(set_unit, rules["archive_max_go"])
+        except OSError as e:                              # the NAS: never costs the measurement
+            log(f"archive failed: {e}")
+            out["archive"] = f"échec : {e}"[:120]
     os.makedirs(f"{CACHE}/resultats", exist_ok=True)
     with open(f"{CACHE}/resultats/{time.strftime('%Y%m%d-%H%M%S')}-{model['id']}-{set_name}.json", "w") as f:
         json.dump({"resultat": out, "clips": rows}, f, ensure_ascii=False, indent=1)
