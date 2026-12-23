@@ -396,6 +396,16 @@
       "to": "app:plex"
     },
     {
+      "from": "app:qwen-relief",
+      "kind": "part-of",
+      "to": "cluster:k3s"
+    },
+    {
+      "from": "workload:qwen-relief/qwen-relief",
+      "kind": "part-of",
+      "to": "app:qwen-relief"
+    },
+    {
       "from": "app:radar-chart",
       "kind": "part-of",
       "to": "cluster:k3s"
@@ -1272,6 +1282,27 @@
         ]
       },
       "source": "plex/ingressroute.yaml"
+    },
+    {
+      "id": "app:qwen-relief",
+      "kind": "app",
+      "label": "qwen-relief",
+      "layer": "cluster",
+      "meta": {
+        "namespace": "qwen-relief",
+        "path": "qwen-relief"
+      },
+      "source": "argocd/apps/qwen-relief.yaml"
+    },
+    {
+      "id": "workload:qwen-relief/qwen-relief",
+      "kind": "workload",
+      "label": "qwen-relief",
+      "layer": "cluster",
+      "meta": {
+        "kind": "Deployment"
+      },
+      "source": "qwen-relief/deployment.yaml"
     },
     {
       "id": "app:radar-chart",
