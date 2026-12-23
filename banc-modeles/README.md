@@ -149,6 +149,25 @@ e.g. `["3x3060"]`), `taille_max_go` (overrides the global limit) and
 per_layer_token_embd=CPU` to keep qwen4's n-gram table in RAM as in
 prod). The order of `modeles` matters: the plan stops at `mesures_par_nuit`.
 
+### Placing the layers by hand
+
+llama.cpp shares the layers between the cards in proportion to their free
+memory. Close to the limit that overflows one card while another has room,
+and the bench says « ne_rentre_pas ». `-ts` in `args_llamacpp` sets the
+shares; CUDA lists the cards fastest first, so the RTX 3050 is the last one.
+Layer `i` goes to the first card whose cumulated share, over the number of
+layers + 1 (the output), is above `i`. The halves keep the bounds off the
+integers. Computed from the GGUF headers on 2026-12-22:
+
+| Model | Layers | `-ts` | Weights per card |
+|---|---|---|---|
+| flint, flint-v1.1 (Q8) | 2 small, 47 of 844 MiB | 14.5,13,13,9.5 | 10.8, 10.7, 10.7, 6.9 GiB |
+| inkling-2-mini, tml-d24 (Q8) | 24 of 1,065 MiB, 6 to 17 run three times | 7.5,8,29,4.5 | about 8.3 GiB at most |
+
+The second pair is a loop: llama.cpp counts 48 steps, and by default puts 14
+of the 24 blocks on the first card (14.6 GiB asked of 12). The share of the
+third card covers the repeated steps, which hold no weights of their own.
+
 ## Setup (once)
 
 1. aws-iac: bucket `banc-modeles-telepitpit-com` and IAM user `banc-modeles`.
