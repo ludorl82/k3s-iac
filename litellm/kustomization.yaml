@@ -1,0 +1,19 @@
+# The ConfigMap keeps a fixed name (Argo CD does not prune): after a change of
+# config.yaml, `kubectl -n litellm rollout restart deploy/litellm`.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+
+namespace: litellm
+
+resources:
+  - namespace.yaml
+  - deployment.yaml
+  - networkpolicy.yaml
+
+configMapGenerator:
+  - name: litellm-config
+    files:
+      - config.yaml
+
+generatorOptions:
+  disableNameSuffixHash: true

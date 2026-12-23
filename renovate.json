@@ -86,6 +86,13 @@
       "enabled": false
     },
     {
+      "description": "LiteLLM never comes from a bot: its releases were poisoned twice in 2026 (PyPI in March, PyPI and the official Docker images on October 21) and an automerge would have deployed them. Moved by hand, see litellm/deployment.yaml.",
+      "matchPackageNames": [
+        "ghcr.io/berriai/litellm"
+      ],
+      "enabled": false
+    },
+    {
       "description": "bob-livekit reste en Python 3.12 : requirements.txt est figé sous 3.12 (pip freeze, python:3.12-slim-trixie) et livekit-agents 1.8.x exige Python <3.15. Changer de version mineure se fait à la main, avec un nouveau gel des dépendances ; les correctifs 3.12.x passent. Posée le 2026-11-15 après deux annulations d'iac-gate (python 3.15.2, 2026-11-14 et 2026-11-15).",
       "matchFileNames": [
         "bob-livekit/**"

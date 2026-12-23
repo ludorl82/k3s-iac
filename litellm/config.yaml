@@ -1,0 +1,49 @@
+# LiteLLM's configuration: which model answers Home Assistant's Bob.
+#
+# One name, `qwen4`, so HA keeps the model it already asks for, and the others
+# in order behind it. Asked one after the other, on any error: a stopped qwen4
+# refuses the connection at once.
+#
+# No database, no cache, no log of the questions, no background health check
+# (each one is a real question, in one of qwen4's two slots).
+model_list:
+  - model_name: qwen4
+    litellm_params:
+      model: openai/qwen4
+      api_base: http://172.16.10.129:11434/v1
+      api_key: none
+      timeout: 60
+      # HA's llama.cpp integration cannot say it, and qwen4 then thinks for
+      # about 100 tokens that HA throws away (labo history.md, 2026-12-20).
+      extra_body: { reasoning_effort: "none" }
+
+  - model_name: haiku
+    litellm_params:
+      model: openrouter/anthropic/claude-haiku-5.5
+      api_key: os.environ/OPENROUTER_API_KEY
+      timeout: 30
+      # Haiku 5.5 takes no sampling settings; `user` is HA's conversation id.
+      additional_drop_params: ["temperature", "top_p", "user"]
+
+  # Last: the only one left when the Internet is down too. 32k of context, so it
+  # serves the house's agent (~10k tokens) and refuses the phone's (~38k).
+  # Running only while qwen4 is away (qwen-relief/controller.py).
+  - model_name: qwen-relief
+    litellm_params:
+      model: openai/qwen-relief
+      api_base: http://qwen-relief.qwen-relief.svc.cluster.local/relief/v1
+      api_key: none
+      timeout: 30
+      extra_body: { reasoning_effort: "none" }
+
+router_settings:
+  num_retries: 0
+  fallbacks:
+    - qwen4: ["haiku", "qwen-relief"]
+
+litellm_settings:
+  telemetry: false
+  turn_off_message_logging: true
+
+general_settings:
+  master_key: os.environ/LITELLM_MASTER_KEY

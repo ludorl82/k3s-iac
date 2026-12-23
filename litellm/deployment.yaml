@@ -1,0 +1,103 @@
+# LiteLLM: Home Assistant's Bob keeps answering when qwen4 on bob does not
+# (Ludo, 2026-12-23). HA has no fallback of its own, and the model bench stops
+# qwen4 for hours. See config.yaml for the order of the models.
+#
+# Only HA uses it. The site's chat (bob-chat) and the phone agent (bob-livekit)
+# have a fallback of their own.
+#
+# THE IMAGE IS PINNED BY DIGEST AND RENOVATE LEAVES IT ALONE (renovate.json).
+# LiteLLM's releases were poisoned twice in 2026 to steal keys: PyPI in March,
+# PyPI and the official Docker images on October 21. Move it by hand, to a
+# release a few days old, after its security advisories. 1.114.2 has the fixes
+# of the advisories of 2026-12-16 and 2026-12-18.
+#
+# Secret of this namespace, created out of band (secrets doctrine):
+#   litellm-keys  key master-key          -- what HA sends (starts with sk-)
+#                 key openrouter-api-key  -- a key for this only, with a
+#                                            spending limit at OpenRouter
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: litellm
+  namespace: litellm
+spec:
+  replicas: 2  # the house's voice goes through here: one node may go
+  selector:
+    matchLabels:
+      app: litellm
+  template:
+    metadata:
+      labels:
+        app: litellm
+    spec:
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      affinity:
+        # The three big home nodes: not bob, which it has to outlive, and not
+        # aws, which the house loses with the Internet.
+        nodeAffinity:
+          requiredDuringSchedulingIgnoredDuringExecution:
+            nodeSelectorTerms:
+              - matchExpressions:
+                  - { key: kubernetes.io/hostname, operator: In, values: [luna, stella, vega] }
+        podAntiAffinity:
+          preferredDuringSchedulingIgnoredDuringExecution:
+            - weight: 100
+              podAffinityTerm:
+                topologyKey: kubernetes.io/hostname
+                labelSelector: { matchLabels: { app: litellm } }
+      containers:
+        - name: litellm
+          image: ghcr.io/berriai/litellm:v1.114.2@sha256:bbd6a42197374609fba9da8ca2e4a48d96cae2c60662d94ecd4627fe3481bec3
+          args: ["--config", "/etc/litellm/config.yaml", "--port", "4000"]
+          env:
+            - name: LITELLM_MASTER_KEY
+              valueFrom: { secretKeyRef: { name: litellm-keys, key: master-key } }
+            - name: OPENROUTER_API_KEY
+              valueFrom: { secretKeyRef: { name: litellm-keys, key: openrouter-api-key } }
+            - { name: DISABLE_ADMIN_UI, value: "True" }
+            - { name: NO_DOCS, value: "True" }
+            - { name: NO_REDOC, value: "True" }
+            # The price list that ships in the image, not one fetched at start.
+            - { name: LITELLM_LOCAL_MODEL_COST_MAP, value: "True" }
+          ports:
+            - { name: http, containerPort: 4000 }
+          startupProbe:
+            httpGet: { path: /health/liveliness, port: http }
+            periodSeconds: 5
+            failureThreshold: 36
+          readinessProbe:
+            httpGet: { path: /health/readiness, port: http }
+            periodSeconds: 10
+          livenessProbe:
+            httpGet: { path: /health/liveliness, port: http }
+            periodSeconds: 30
+            timeoutSeconds: 5
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities: { drop: [ALL] }
+          resources:
+            requests: { cpu: 50m, memory: 512Mi }
+            limits: { memory: 2Gi }
+          volumeMounts:
+            - { name: config, mountPath: /etc/litellm, readOnly: true }
+      volumes:
+        - name: config
+          configMap:
+            name: litellm-config
+---
+# LoadBalancer, not Traefik: the names Traefik serves resolve to aws, and this
+# has to work with the Internet down. HA dials http://worker2.tptpt.in:4000/v1.
+apiVersion: v1
+kind: Service
+metadata:
+  name: litellm
+  namespace: litellm
+spec:
+  type: LoadBalancer
+  selector:
+    app: litellm
+  ports:
+    - name: http
+      port: 4000
+      targetPort: http
