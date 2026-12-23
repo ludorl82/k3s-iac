@@ -1,0 +1,33 @@
+# Cronicle event. THE SOURCE IS HERE: a change made in Cronicle's UI
+# without going through this file is drift, reported every day by
+# « Cronicle Drift Check » (cronicle/cronicle-iac.py). See cronicle/README.md.
+id: emxqwenwrm01
+title: "Prompts de qwen4"
+category: Maintenance
+enabled: 1
+timing:
+  minutes:
+  - 1
+timezone: "America/Toronto"
+target: main
+plugin: shellplug
+timeout: 300
+catch_up: 0
+max_children: 1
+retries: 0
+notes: "nixos-iac scripts/qwen4-warm-render.sh --strict, every hour at :01. Renders the prompts bob keeps read for qwen4: the site chat's (the Worker's own buildSystem, with the grounding production publishes) and OpenCode's (a real `opencode run` against a recording stand-in). At :01 so that the one of 00:01 carries the new date. Runs on coquille (console container, port 2222) via the forced-command key /keys/qwen4-warm (Secret cronicle-ssh-qwen4-warm). Alerts: Kuma push monitor 106, sent by bob, goes red when a prompt has not been renewed for three hours."
+params:
+  script: |
+    #!/bin/sh
+    # Runs ~/scripts/run-from-master.sh qwen4-warm-render.sh --strict ON
+    # COQUILLE (console container, port 2222) via a dedicated forced-command
+    # key: the key decides what runs.
+    set -u
+    OUT=$(ssh -i /keys/qwen4-warm/id_ed25519 -p 2222 -o BatchMode=yes -o ConnectTimeout=15 \
+      -o StrictHostKeyChecking=yes -o UserKnownHostsFile=/keys/known_hosts \
+      ludorl82@coquille.tptpt.in true 2>&1)
+    rc=$?
+    echo "$OUT"
+    exit $rc
+  annotate: 1
+  json: 0

@@ -202,6 +202,11 @@ spec:
             - name: ssh-pin-private
               mountPath: /keys/pin-private
               readOnly: true
+            # qwen4's prompts (2026-12-23), every hour: its own key, restricted
+            # on coquille to `run-from-master.sh qwen4-warm-render.sh --strict`.
+            - name: ssh-qwen4-warm
+              mountPath: /keys/qwen4-warm
+              readOnly: true
             # A and B+D (2026-12-12): one key per run, forced to
             # docs-and-drawings.sh --letters A / BD; they replaced the single
             # "Nightly Diagram Sync" key. C (retired) and D alone (inside B's
@@ -367,6 +372,10 @@ spec:
         - name: ssh-pin-private
           secret:
             secretName: cronicle-ssh-pin-private
+            defaultMode: 0400
+        - name: ssh-qwen4-warm
+          secret:
+            secretName: cronicle-ssh-qwen4-warm
             defaultMode: 0400
         - name: ssh-nuit-a
           secret:
