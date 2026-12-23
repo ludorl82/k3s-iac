@@ -174,6 +174,25 @@ class Cache(unittest.TestCase):
         self.assertEqual(spec["volumes"][-1]["nfs"], {"server": "nas", "path": "/modeles"})
         self.assertTrue(spec["containers"][0]["volumeMounts"][0]["readOnly"])
 
+    def test_minutes_of_a_model(self):
+        def limits(model):
+            item = {"moteur": "llamacpp", "config": veille.CATALOG["configs"][1], "modele": model, "image": "i"}
+            spec = veille.manifest("x", item, "mesure", "f")["spec"]
+            env = spec["template"]["spec"]["containers"][0]["env"]
+            params = json.loads(next(e["value"] for e in env if e["name"] == "BANC_PARAMS"))
+            return spec["activeDeadlineSeconds"], params["minutes"]
+        base = {"id": "m", "llamacpp": "o/r:Q8_0"}
+        usual = veille.LIMITS["minutes_par_mesure"]
+        self.assertEqual(limits(base), (usual * 60, usual))
+        self.assertEqual(limits({**base, "minutes": 35}), (2100, 35))
+
+    def test_slow_model_keeps_time_for_its_demonstration(self):
+        with mock.patch.dict(banc.PARAMS, {"minutes": 20}):
+            left = lambda jps: banc.START + 1200 - banc.quality_end(jps)
+            self.assertAlmostEqual(left(60), 300)
+            self.assertAlmostEqual(left(None), 300)
+            self.assertGreater(left(11.5), 4 * banc.DEMO_TOKENS / 11.5)
+
 
 if __name__ == "__main__":
     unittest.main()

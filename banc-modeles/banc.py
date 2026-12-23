@@ -689,6 +689,15 @@ def demonstration():
     return out
 
 
+def quality_end(jps):
+    """When the suites stop: 5 minutes before the Job is killed, or earlier
+    when the demonstration needs more. Its four passes can each think up to
+    DEMO_TOKENS: at 12 tok/s that is 6 minutes, and muse-glimmer's Q8 was
+    killed there, its measurements lost (2026-12-23)."""
+    demo = 4 * DEMO_TOKENS / jps + 60 if jps else 0
+    return START + float(PARAMS.get("minutes", 20)) * 60 - max(300, demo)
+
+
 def quality():
     results = {}
     # The older, shorter suites first: if time runs out, they keep their history.
@@ -734,6 +743,8 @@ def measure():
             out["chargement_s"] = out["pret_s"]
             out["part_gpu"] = 1.0
         out["perf"] = performance()
+        global QUALITY_END
+        QUALITY_END = quality_end(out["perf"].get("decode_jps"))
         out["qualite"] = quality()
         out["demo"] = demonstration()
     except DoesNotFit as e:
