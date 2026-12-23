@@ -132,7 +132,8 @@ gets a `|s<version>` suffix); without it, the new suite waits for the next
 engine version. Spread over several nights by `mesures_par_nuit`. The other
 models are not measured again.
 
-The suites stop 5 minutes before `minutes_par_mesure`, the older ones having
+The suites stop 5 minutes before `minutes_par_mesure` (earlier for a slow
+model, whose demonstration takes longer), the older ones having
 gone first. A suite cut short gets no score (`statut: pas le temps`), and the
 rest of the measurement is kept.
 
@@ -144,7 +145,8 @@ every new engine version and every new `suites.version`; otherwise measured
 once per engine.
 
 Optional, per model: `configs` (the only configurations it can fit on,
-e.g. `["3x3060"]`), `taille_max_go` (overrides the global limit) and
+e.g. `["3x3060"]`), `taille_max_go` (overrides the global limit), `minutes`
+(overrides `minutes_par_mesure`, for a slow model that reasons) and
 `args_llamacpp` (appended to the llama-server command line, e.g. `-ot
 per_layer_token_embd=CPU` to keep qwen4's n-gram table in RAM as in
 prod). The order of `modeles` matters: the plan stops at `mesures_par_nuit`.

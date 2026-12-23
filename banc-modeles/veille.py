@@ -316,9 +316,14 @@ def cache_job(mode, measured=()):
         LAGS.append(f"{mode} des modèles en échec : {(r.get('erreurs') or ['?'])[-1]}")
 
 
+def minutes_for(model):
+    """« minutes » of a model: a slow one that reasons needs more than the rest."""
+    return model.get("minutes", LIMITS["minutes_par_mesure"])
+
+
 def manifest(name, item, mode, file=None):
     engine, config = item["moteur"], item["config"]
-    params = dict(CATALOG["mesure"], minutes=LIMITS["minutes_par_mesure"],
+    params = dict(CATALOG["mesure"], minutes=minutes_for(item["modele"]),
                   taille_max_go=item["modele"].get("taille_max_go", LIMITS["taille_max_go"]),
                   libre_min_go=CACHE["libre_min_go"])
     gpu = mode == "mesure"
@@ -354,7 +359,7 @@ def manifest(name, item, mode, file=None):
             "volumes": [CACHE_VOLUME, {"name": "scripts", "configMap": {"name": "banc-scripts"}}]}
     if gpu:
         spec["runtimeClassName"] = "nvidia-cdi"
-    deadline = LIMITS["minutes_par_mesure"] * 60 if gpu else 3 * 3600
+    deadline = minutes_for(item["modele"]) * 60 if gpu else 3 * 3600
     return {"apiVersion": "batch/v1", "kind": "Job",
             "metadata": {"name": name, "namespace": NS, "labels": {"app": "banc-modeles", "banc/mode": mode}},
             "spec": {"backoffLimit": 0, "activeDeadlineSeconds": deadline, "ttlSecondsAfterFinished": 172800,
