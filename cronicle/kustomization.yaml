@@ -57,6 +57,7 @@ configMapGenerator:
       - evenements/pfsense-config-backup-to-s3-router.yaml
       - evenements/pfsense-iac-drift-check.yaml
       - evenements/plex-watchdog-nas.yaml
+      - evenements/prompts-de-qwen4.yaml
       - evenements/public-iac-snapshots-manual.yaml
       - evenements/unifi-mongo-backup.yaml
       - evenements/visites-tu-pitonnes-ca.yaml
