@@ -25,6 +25,7 @@ configMapGenerator:
       - captation/phrases.html
       - captation/phrases.js
       - captation/phrases.json
+      - captation/voix.json
       - captation/requirements.txt
   - name: entraineur
     files:

@@ -59,12 +59,19 @@ compare speech-to-text engines on our own voices, microphones and noise.
 
 - Four conditions (close, 2 to 3 m, noisy kitchen, TV on); a take ends by
   itself after a silence, and a hands-free series goes through 10 sentences.
-- « Commande libre »: say anything, then write what was said.
+- « Phrase libre »: say anything, then write what was said.
 - The text of each take can be corrected: `dit` is the reference an engine is
   scored on, `texte` is only what was asked. `cles` in `phrases.json` lists what
   a transcript must get right (numbers, acronyms, Québec words).
 - Same privacy as the rest: pseudonyms, everyone sees only their own, deleted
   apart from the wake words. The trainer never reads this folder.
+
+**The voice of Bob** (`captation/voix.json`, `?jeu=voix-bob-v1`), for the
+administrator only: 100 original lines read in character, in two tones, to
+build a synthetic voice from his own voice (zero-shot cloning or fine-tuning),
+by his decision of 2026-12-23. Kept at the microphone's rate (44.1 or 48 kHz)
+instead of 16 kHz. Another account neither sees the set nor can post to it.
+Nobody else's voice goes there.
 
 ### Where the voices go
 

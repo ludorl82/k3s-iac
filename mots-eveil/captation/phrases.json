@@ -1,6 +1,10 @@
 {
   "_doc": "The sentences people read on /phrases, to compare speech-to-text engines on Québec French. « cles » lists what a transcript must get right (each entry: accepted spellings, separated by |). The repo is public: no first name, address or real phone number here. Never reuse an id for another sentence: the recordings carry it.",
   "jeu": "commandes-v1",
+  "titre": "Phrases pour la transcription",
+  "question": "Où êtes-vous ?",
+  "consigne": "Dites-la comme vous la diriez à Bob. Si vos mots changent, corrigez le texte après.",
+  "note": "Ces phrases servent à comparer des moteurs de transcription sur nos vraies voix.",
   "conditions": [
     { "id": "pres", "libelle": "De près (moins de 1 m), pièce calme" },
     { "id": "loin", "libelle": "À 2 ou 3 mètres, pièce calme" },

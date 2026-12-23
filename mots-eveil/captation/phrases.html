@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Phrases pour la transcription</title>
+<title>Phrases</title>
 <style>
   :root {
     --bg: #f6f4ef; --card: #ffffff; --text: #1d1b18; --muted: #6b655c;
@@ -65,20 +65,21 @@
 <body>
 <main>
   <header>
-    <h1>Phrases pour la transcription</h1>
+    <h1 id="titre">Phrases</h1>
     <a href="/">Mots d'éveil</a>
     <div class="qui" id="qui"></div>
   </header>
-  <p class="note">Ces phrases servent à comparer des moteurs de transcription sur nos vraies voix. Elles restent sur
-    le NAS de la maison, à part des mots d'éveil, et chacun ne voit que les siennes.</p>
+  <nav id="jeux" class="cache" aria-label="Jeux de phrases"></nav>
+  <p class="note"><span id="note"></span> Elles restent sur le NAS de la maison, à part des mots d'éveil, et chacun
+    ne voit que les siennes.</p>
 
   <p id="erreur" class="alerte cache" role="alert"></p>
 
   <section class="carte">
-    <label for="condition" style="margin-top:0">Où êtes-vous ?</label>
+    <label for="condition" id="question" style="margin-top:0"></label>
     <select id="condition"></select>
     <div class="phrase" id="phrase"></div>
-    <div class="consigne">Dites-la comme vous la diriez à Bob. Si vos mots changent, corrigez le texte après.</div>
+    <div class="consigne" id="consigne-jeu"></div>
     <div class="barre"><div id="barre"></div></div>
     <div class="progres" id="progres"></div>
     <div class="etat" id="etat" aria-live="polite"></div>
@@ -90,7 +91,7 @@
     </div>
     <div class="rangee">
       <button id="serie" class="second">Série mains libres (10 phrases)</button>
-      <button id="libre" class="second">Commande libre</button>
+      <button id="libre" class="second">Phrase libre</button>
     </div>
     <div id="revue"></div>
     <p class="note">L'enregistrement s'arrête seul après un silence. En série : un bip, vous lisez, ça passe à la
@@ -102,7 +103,7 @@
     <p class="note">Le texte doit être exactement ce qui a été dit : c'est lui qui sert à noter les moteurs.</p>
     <ul class="prises" id="liste"></ul>
     <h2 style="font-size:1.05rem;margin-top:24px">Tout effacer</h2>
-    <p class="note">Efface toutes vos phrases. Vos mots d'éveil ne sont pas touchés.</p>
+    <p class="note">Efface toutes vos phrases de ce jeu. Les autres jeux et vos mots d'éveil ne sont pas touchés.</p>
     <div class="rangee" style="justify-content:flex-start">
       <input id="confirmer" placeholder="tapez EFFACER" aria-label="Tapez EFFACER pour confirmer" autocomplete="off">
       <button class="danger" id="tout-effacer">Tout effacer</button>

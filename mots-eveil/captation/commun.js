@@ -76,13 +76,13 @@ async function to16k(sound, rate) {
   return rendered.getChannelData(0).slice(0);
 }
 
-function wav(sound) {
+function wav(sound, rate = RATE) {
   const n = sound.length;
   const view = new DataView(new ArrayBuffer(44 + n * 2));
   const write = (p, s) => { for (let i = 0; i < s.length; i++) view.setUint8(p + i, s.charCodeAt(i)); };
   write(0, "RIFF"); view.setUint32(4, 36 + n * 2, true); write(8, "WAVE");
   write(12, "fmt "); view.setUint32(16, 16, true); view.setUint16(20, 1, true); view.setUint16(22, 1, true);
-  view.setUint32(24, RATE, true); view.setUint32(28, RATE * 2, true); view.setUint16(32, 2, true); view.setUint16(34, 16, true);
+  view.setUint32(24, rate, true); view.setUint32(28, rate * 2, true); view.setUint16(32, 2, true); view.setUint16(34, 16, true);
   write(36, "data"); view.setUint32(40, n * 2, true);
   for (let i = 0; i < n; i++) {
     const x = Math.max(-1, Math.min(1, sound[i]));
@@ -105,9 +105,9 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 // --- Quality check, on the spot ----------------------------------------------
 
-function quality(sound) {
+function quality(sound, rate = RATE) {
   // 20 ms frames: peak, clipping, and where the voice is.
-  const t = Math.round(RATE * 0.02);
+  const t = Math.round(rate * 0.02);
   const rms = [];
   let peak = 0, clipped = 0;
   for (let i = 0; i < sound.length; i++) {

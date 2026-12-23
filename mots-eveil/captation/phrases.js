@@ -1,4 +1,5 @@
-// The sentences read to compare speech-to-text engines (phrases.json). The
+// The sentences read aloud: to compare speech-to-text engines (phrases.json)
+// or, for the administrator, to build a synthetic voice (voix.json). The
 // microphone and the calls to the server are in commun.js, loaded first.
 "use strict";
 
@@ -8,6 +9,8 @@ const SERIES = 10;
 const FREE = { id: "libre", texte: "" };
 
 let data = null;
+let shown = "";        // the set the page currently displays
+let set = new URLSearchParams(location.search).get("jeu") || "";
 let current = null;
 let busy = false;
 let stopTake = false;      // « J'ai fini »
@@ -28,9 +31,11 @@ function next(after) {
 }
 
 async function load() {
-  data = await api("/api/phrases");
-  if (!$("condition").options.length) {
-    for (const c of data.conditions) $("condition").append(new Option(c.libelle, c.id));
+  data = await api("/api/phrases" + (set ? `?jeu=${encodeURIComponent(set)}` : ""));
+  if (shown !== data.jeu) {
+    shown = set = data.jeu;
+    $("condition").replaceChildren(...data.conditions.map((c) => new Option(c.libelle, c.id)));
+    current = null;
   }
   pick();
   render();
@@ -44,7 +49,18 @@ function pick() {
 
 function render() {
   $("qui").textContent = data.moi.locuteur;
-  $("phrase").textContent = current === FREE ? "Dites une commande dans vos mots" : current.texte;
+  document.title = $("titre").textContent = data.titre;
+  $("note").textContent = data.note;
+  $("question").textContent = data.question;
+  $("consigne-jeu").textContent = data.consigne;
+  const nav = $("jeux");
+  nav.classList.toggle("cache", data.jeux.length < 2);
+  nav.replaceChildren(...data.jeux.map((j) => {
+    const b = button(j.titre, async () => { if (busy) return; history.replaceState(null, "", "?jeu=" + j.id); set = j.id; await load(); });
+    b.setAttribute("aria-pressed", String(j.id === data.jeu));
+    return b;
+  }));
+  $("phrase").textContent = current === FREE ? "Dites ce que vous voulez, dans vos mots" : current.texte;
   const n = data.phrases.filter((p) => done(p.id)).length;
   $("barre").style.width = (100 * n) / data.phrases.length + "%";
   $("progres").textContent = `${n} / ${data.phrases.length} phrases dans cette condition · ${data.prises.length} prises en tout`;
@@ -126,16 +142,18 @@ async function take() {
   $("stop").classList.add("cache");
   element.classList.remove("enreg");
   element.textContent = "";
-  const sound = await to16k(raw, mic.ctx.sampleRate);
-  const q = quality(sound);
+  // A set for speech synthesis keeps the microphone's own rate.
+  const rate = data.natif ? mic.ctx.sampleRate : RATE;
+  const sound = data.natif ? raw : await to16k(raw, mic.ctx.sampleRate);
+  const q = quality(sound, rate);
   // Ended by hand right after the last word: normal here, not a cut.
   if (byHand) { q.problems = q.problems.filter((p) => !p.startsWith("la fin")); q.ok = !q.problems.length; }
-  return { sound, q };
+  return { sound, q, rate };
 }
 
 function send(t, phrase, where, dit) {
-  const q = new URLSearchParams({ phrase: phrase.id, condition: where, dit });
-  return api("/api/phrases?" + q, { method: "POST", headers: { "Content-Type": "audio/wav" }, body: wav(t.sound) });
+  const q = new URLSearchParams({ jeu: data.jeu, phrase: phrase.id, condition: where, dit });
+  return api("/api/phrases?" + q, { method: "POST", headers: { "Content-Type": "audio/wav" }, body: wav(t.sound, t.rate) });
 }
 
 function review(t, phrase, where) {
@@ -144,7 +162,7 @@ function review(t, phrase, where) {
     box.innerHTML = "";
     const player = document.createElement("audio");
     player.controls = true;
-    player.src = URL.createObjectURL(wav(t.sound));
+    player.src = URL.createObjectURL(wav(t.sound, t.rate));
     const note = document.createElement("div");
     note.className = t.q.ok ? "bon" : "alerte";
     note.textContent = t.q.ok ? "bon niveau" : t.q.problems.join(" · ");
@@ -244,7 +262,7 @@ $("condition").onchange = () => { current = null; pick(); render(); };
 $("tout-effacer").onclick = async () => {
   if ($("confirmer").value.trim() !== "EFFACER") return showError("Tapez EFFACER pour confirmer.");
   try {
-    const r = await post("/api/phrases/effacer", { confirmation: "EFFACER" });
+    const r = await post("/api/phrases/effacer", { jeu: data.jeu, confirmation: "EFFACER" });
     $("confirmer").value = "";
     await load();
     showError(`${r.efface} prise(s) effacée(s).`);
