@@ -50,6 +50,8 @@ import urllib.error
 import urllib.parse
 import urllib.request
 
+import veille_voix
+
 HERE = os.path.dirname(os.path.abspath(__file__))
 NS = "banc-modeles"
 BUCKET = os.environ.get("BANC_BUCKET", "")
@@ -402,6 +404,29 @@ def manifest(name, item, mode, file=None):
                      "template": {"metadata": {"labels": {"app": "banc-modeles"}}, "spec": spec}}}
 
 
+def run_job_raw(job, marker):
+    """Creates a ready-made Job, waits for it to end, returns the JSON that
+    follows `marker` in its log (None without one). For the speech bench."""
+    name = job["metadata"]["name"]
+    k8s("POST", f"/apis/batch/v1/namespaces/{NS}/jobs", job)
+    log(f"{name}: started")
+    while True:
+        time.sleep(10)
+        st = k8s("GET", f"/apis/batch/v1/namespaces/{NS}/jobs/{name}").get("status", {})
+        if st.get("succeeded") or st.get("failed"):
+            break
+    out = None
+    for pod in k8s("GET", f"/api/v1/namespaces/{NS}/pods?labelSelector=job-name%3D{name}")["items"]:
+        try:
+            pod_log = k8s("GET", f"/api/v1/namespaces/{NS}/pods/{pod['metadata']['name']}/log", raw=True)
+        except urllib.error.HTTPError:
+            continue
+        for l in pod_log.splitlines():
+            if l.startswith(marker):
+                out = json.loads(l[len(marker):])
+    return out
+
+
 def run_job(item, mode, file=None):
     """Creates the Job, waits for it to end, returns the BANC-RESULTAT dict (or a failure)."""
     digest = hashlib.sha1(f"{item['cle']}|{mode}|{time.time()}".encode()).hexdigest()[:8]
@@ -507,11 +532,17 @@ def record(state, index, item, r, start_vram=None):
 def main():
     if PUBLISH_ONLY:
         return 0 if publish(s3_read("index.json", [])) else 1
+    # The speech bench first: on another node, it stops nothing. Two Jobs of
+    # 20 minutes at most (voix-job.json), usually five. It catches its own
+    # failures.
+    speech = veille_voix.step(sys.modules[__name__])
     state = s3_read("etat.json", {})
     versions, plan = make_plan(state)
     log(f"versions under test: {versions}")
     if not plan:
         log("nothing new: bob is not touched")
+        if speech:
+            SUMMARY[0] = f"transcription : {len(speech)} mesure(s)"
         return 0
     for item in plan:
         log(f"planned: {item['cle']}")
@@ -721,7 +752,6 @@ def ntfy_summary(night):
     """The night's summary on Ludo's phone: one line per model. Only on
     nights with measurements; a failed send is not a bench failure (Kuma
     is what says whether the bench ran)."""
-    url, token = os.environ.get("BANC_NTFY_URL"), os.environ.get("BANC_NTFY_TOKEN")
     if not night or PLAN_ONLY:
         return
     groups = {}
@@ -744,8 +774,14 @@ def ntfy_summary(night):
         lines.append(f"{model} ({engine} {version}) : " + " ; ".join(parts))
     if not lines:
         return
-    title = f"Banc d'essai : {len(lines)} modèle{'s' if len(lines) > 1 else ''} cette nuit"
-    body = "\n".join(lines)
+    notify(f"Banc d'essai : {len(lines)} modèle{'s' if len(lines) > 1 else ''} cette nuit", "\n".join(lines))
+
+
+def notify(title, body):
+    """One ntfy message. A failed send is not a bench failure."""
+    url, token = os.environ.get("BANC_NTFY_URL"), os.environ.get("BANC_NTFY_TOKEN")
+    if PLAN_ONLY:
+        return
     if not url or not token:
         log(f"ntfy (no token): {title} | {body}")
         return

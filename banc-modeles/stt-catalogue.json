@@ -1,0 +1,44 @@
+{
+  "_doc": "The speech-to-text bench (stt.py): which engines hear Québec French, and what they cost on one card. See README.md, « Speech-to-text ».",
+  "image": "pytorch/pytorch:2.16.0-cuda13.2-cudnn9-runtime",
+  "deps": ["transformers==5.27.1", "soundfile==0.14.0", "pyarrow==27.0.0", "scipy==1.18.1"],
+  "jeux": {
+    "cv-qc-v1": {
+      "_doc": "Read speech: Common Voice 25.0 clips whose speaker declares a Québec or Canadian accent (CC0), its « test » and « dev » splits, never « train ». Fixed choice: validated clips, 2 to 15 s, at most 10 per speaker, ordered by a hash of the sentence id.",
+      "depot": "thomasgauthier/common-voice-scripted-speech-quebec",
+      "revision": "main",
+      "splits": ["test", "dev"],
+      "clips": 400,
+      "par_locuteur": 10
+    }
+  },
+  "veille": {
+    "_doc": "What the night watch (veille_voix.py) does on its own: on which node, how many measurements a night, and what it looks for on Hugging Face.",
+    "noeud": "vega",
+    "jeu": "cv-qc-v1",
+    "par_nuit": 2,
+    "decouverte": {
+      "auteurs": ["CohereLabs", "openai", "nvidia", "mistralai", "Qwen", "ibm-granite", "microsoft", "kyutai", "google"],
+      "langues": ["fr", "multilingual"],
+      "params_min_millions": 20,
+      "params_max_millions": 2600,
+      "age_max_jours": 45,
+      "telechargements_min": 500,
+      "exclure": ["(?i)(^|[-_/])(lora|peft|onnx|gguf|mlx|coreml|vllm|aligner|vad|diarization)([-_./]|$)", "(?i)tiny-random"]
+    }
+  },
+  "modeles": [
+    { "id": "whisper-large-v3-turbo", "adaptateur": "whisper", "depot": "openai/whisper-large-v3-turbo",
+      "revision": "41f01f3fe87f28c78e2fbf8b568835947dd65ed9", "note": "la référence à battre" },
+    { "id": "whisper-turbo-quebecois", "adaptateur": "whisper", "depot": "ele-sage/whisper-large-v3-turbo-fr-quebecois",
+      "revision": "0c88344ec63ae249aea28dec20cc377699a2de2c",
+      "note": "affiné sur l'Assemblée nationale et Common Voice : sa note sur cv-qc-v1 peut être gonflée" },
+    { "id": "cohere-transcribe-2-nano", "adaptateur": "cohere", "depot": "CohereLabs/cohere-transcribe-2.0-nano",
+      "revision": "d99838e261282b5198596c33d7a106ca66230ff0", "note": "450 M de paramètres" },
+    { "id": "parakeet-tdt-0.6b-v3", "adaptateur": "pipeline", "depot": "nvidia/parakeet-tdt-0.6b-v3",
+      "revision": "541d1f99c6b0c3cd0b11a95167540bb8edefd82b", "note": "CC-BY-4.0" },
+    { "id": "cohere-transcribe-2", "adaptateur": "cohere", "depot": "CohereLabs/cohere-transcribe-2.0",
+      "revision": "e7a14c47621a0b2f905fe22e42f601ac0e218201", "libre_min_mio": 4400,
+      "note": "2 G de paramètres : 4,3 Go de poids en demi-précision" }
+  ]
+}

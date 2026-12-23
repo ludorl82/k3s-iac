@@ -219,6 +219,68 @@ at all (the prod Qwen3.8-27B has none). A text-to-image GGUF (MOSS-Image,
 2026-11-04: `unknown model architecture: 'moss_image'`), a speech or an
 embeddings model is never downloaded.
 
+## Speech-to-text (stt.py)
+
+A second bench, apart from the chat models: **which open engine hears Québec
+French, and what does it cost on one card?** `banc.py` only speaks
+`/v1/chat/completions`; this one loads a model with `transformers` and feeds it
+clips one at a time, the way a voice assistant does.
+
+- `stt-catalogue.json`: the models (pinned revisions), the image, the
+  libraries, the sets of clips.
+- `voix-job.json`: one measurement = one Job, on vega's RTX 3050, next to
+  bge-m3. Nothing stops for it: bob and its chat are not involved. By hand:
+
+      sed -e 's/@SCRIPT@/stt/' -e 's/@MODELE@/whisper-large-v3-turbo/' \
+          -e 's/@JEU@/cv-qc-v1/' -e 's/@NOEUD@/vega/' -e 's/@CARTES@/all/' \
+          -e "s/@ID@/$(date +%d%H%M%S)/" banc-modeles/voix-job.json | kubectl create -f -
+
+- `veille_voix.py`: the night watch does it on its own. Before the chat
+  models, `veille.py` measures what the speech catalogue holds and has not
+  been measured yet, then what is new on Hugging Face: recent
+  speech-to-text models that `transformers` loads, tagged French or from a
+  followed author (`decouverte` in `stt-catalogue.json`). A found model is
+  tried with the generic adapter, which never runs the code of the
+  repository; one that does not load comes out « echec » or
+  « non_supporte » and is not tried again until it gets an adapter. State and results:
+  `voix-etat.json` and `voix-index.json` in the bench's bucket, and one ntfy
+  line per model. A failure there never stops the chat bench.
+- Sets: `cv-qc-v1`, up to 400 read clips of Common Voice speakers with a Québec
+  accent (CC0, « test » and « dev » splits), built once per node. A folder of takes
+  mounted under `/jeux/<name>` works too: the household's own recordings
+  (mots-eveil, `/phrases`), with the keys of each sentence.
+- Measured: word and character error rates after normalisation (numbers in
+  words on both sides, no punctuation), exact sentences, keys found, time per
+  clip (median, 90th percentile), times real time, loading time, video memory.
+- Result: one `STT-RESULTAT {json}` line in the Job's log, and every
+  transcript in `/var/lib/banc-voix/resultats` on the node. Nothing is
+  published on the site.
+
+A model fine-tuned on Common Voice (the Québec Whisper) may have seen some of
+`cv-qc-v1`: its score there is an upper bound. The household set settles it.
+
+## Speech synthesis (tts.py)
+
+The third bench: **which open engine speaks Québec French on one card, fast
+enough to answer aloud?**
+
+- `tts-catalogue.json`: the engines, each with its own libraries, and the
+  reference voice they imitate: the Québec French voice Trelis ships with its
+  model, made for that. Never a clip of someone picked from a corpus.
+- `tts-phrases.json`: thirty sentences — what a house assistant answers,
+  Québec French as spoken, and what trips a synthesiser (numbers, hours,
+  place names, English words).
+- `voix-job.json` with `@SCRIPT@` = `tts`: one run = one Job, started by
+  hand, same cache as above (`@JEU@` is not read).
+  The sound files stay on the node, in `/var/lib/banc-voix/syntheses/<model>`.
+- Measured: time per sentence, times real time, loading time, video memory.
+  Intelligibility comes from the other bench reading the files back
+  (`@JEU@` = the model's id). **The accent is not measured: it is listened
+  to.**
+- `VOIX_REFERENCE` swaps the reference voice for a clip put on the node by hand.
+  Imitating someone's voice is that person's decision, and such a clip never
+  goes into git.
+
 ## Reading the history
 
 `index.json`: one row per measurement (engine, version, model, config, speed,

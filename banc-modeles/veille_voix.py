@@ -1,0 +1,133 @@
+"""The speech side of the night watch (veille.py calls step()).
+
+Measures, on a node whose card has room next to its usual load (vega), the
+speech-to-text models nobody has measured yet: those of stt-catalogue.json
+first, then what is new on Hugging Face. One Job per model (voix-job.json,
+stt.py inside). Nothing stops for it, and a failure here never stops the chat
+bench: step() catches everything.
+
+State in the bench's bucket: voix-etat.json (what was tried) and
+voix-index.json (every result).
+"""
+import datetime as dt
+import hashlib
+import json
+import os
+import re
+import urllib.parse
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+FIELDS = "".join(f"&expand[]={f}" for f in ("createdAt", "downloads", "tags", "sha", "safetensors", "library_name", "gated"))
+LANGUAGE_TAG = re.compile(r"^[a-z]{2,3}$")
+# Tags of two or three letters that are not languages.
+NOT_A_LANGUAGE = {"asr", "ctc", "tdt", "stt", "tts", "mlx", "nemo", "fp8", "rnn", "art", "pdf"}
+
+
+def catalogue():
+    with open(os.path.join(HERE, "stt-catalogue.json")) as f:
+        return json.load(f)
+
+
+def key(model, set_name):
+    return f"{model['id']}|{model['revision'][:12]}|{set_name}"
+
+
+def discoveries(cat, state, get_json, now):
+    """Recent speech-to-text models that transformers loads: tagged with a
+    wanted language, or from a followed author and not tagged for other
+    languages only."""
+    d = cat["veille"]["decouverte"]
+    known = {m["depot"] for m in cat["modeles"]} | set(state.get("decouverts", {}))
+    excluded = [re.compile(x) for x in d["exclure"]]
+    base = "https://huggingface.co/api/models?pipeline_tag=automatic-speech-recognition&limit=100" + FIELDS
+    queries = [f"{base}&sort=downloads&direction=-1&filter={urllib.parse.quote(lang)}" for lang in d["langues"]]
+    queries += [f"{base}&sort=createdAt&direction=-1&author={urllib.parse.quote(a)}" for a in d["auteurs"]]
+    found = {}
+    for url in queries:
+        for m in get_json(url):
+            created = dt.datetime.fromisoformat(m["createdAt"].replace("Z", "+00:00"))
+            params = (m.get("safetensors") or {}).get("total") or 0
+            tags = m.get("tags") or []
+            languages = {t for t in tags if LANGUAGE_TAG.match(t)} - NOT_A_LANGUAGE
+            if (m["id"] in known or m.get("library_name") != "transformers" or m.get("gated")
+                    or any(x.search(m["id"]) for x in excluded)
+                    or now - created > dt.timedelta(days=d["age_max_jours"])
+                    or not d["params_min_millions"] * 1e6 <= params <= d["params_max_millions"] * 1e6
+                    or m.get("downloads", 0) < d["telechargements_min"]
+                    or (languages and not languages & set(d["langues"]))
+                    or (not languages and m["id"].split("/")[0] not in d["auteurs"])):
+                continue
+            found[m["id"]] = {"id": "hf-" + m["id"].split("/")[-1].lower(), "depot": m["id"], "revision": m["sha"],
+                              "adaptateur": "whisper" if "whisper" in tags else "pipeline", "decouvert": True,
+                              "note": f"découvert sur Hugging Face, {params / 1e6:.0f} M de paramètres"}
+    return [found[k] for k in sorted(found)]
+
+
+def plan(cat, state, found):
+    """What to measure tonight: the catalogue first, then the discoveries;
+    never twice the same model, revision and set."""
+    set_name, done = cat["veille"]["jeu"], state.get("mesures", {})
+    wanted = [m for m in cat["modeles"] + found if key(m, set_name) not in done]
+    return wanted[:cat["veille"]["par_nuit"]]
+
+
+def manifest(model, set_name, node, now):
+    with open(os.path.join(HERE, "voix-job.json")) as f:
+        text = f.read()
+    digest = hashlib.sha1(f"{key(model, set_name)}|{now.isoformat()}".encode()).hexdigest()[:8]
+    for mark, value in {"@ID@": f"{now:%m%d}-{digest}", "@SCRIPT@": "stt", "@MODELE@": model["id"], "@JEU@": set_name,
+                        "@NOEUD@": node, "@CARTES@": "all"}.items():
+        text = text.replace(mark, value)
+    job = json.loads(text)
+    if model.get("decouvert"):
+        # Not in the catalogue the Job mounts: the whole entry goes with it.
+        env = job["spec"]["template"]["spec"]["containers"][0]["env"]
+        next(e for e in env if e["name"] == "VOIX_MODELE")["value"] = json.dumps(model, ensure_ascii=False)
+    return job
+
+
+def line(r):
+    """One result, the way it is read on a phone."""
+    if r.get("statut") != "ok":
+        return f"{r['modele']} : {r.get('statut')} ({str(r.get('erreur', ''))[:90]})"
+    pct = lambda x: f"{x * 100:.1f}".replace(".", ",")
+    return (f"{r['modele']} : {pct(r['wer'])} % d'erreur, {str(r['delai_median_s']).replace('.', ',')} s par phrase, "
+            f"{r['vram_pic_mio'] / 1024:.1f} Go".replace(".", ","))
+
+
+def step(v):
+    """v is the veille module: its log, its S3, its Kubernetes client."""
+    try:
+        cat = catalogue()
+        state = v.s3_read("voix-etat.json", {})
+        try:
+            found = discoveries(cat, state, v.get_json, v.NOW)
+        except Exception as e:  # Hugging Face down: the catalogue is still measured
+            v.log(f"speech: discovery failed: {e!r}")
+            found = []
+        todo = plan(cat, state, found)
+        for m in todo:
+            v.log(f"speech, planned: {m['id']} ({m['depot']})")
+        if not todo or v.PLAN_ONLY:
+            return []
+        index, night = v.s3_read("voix-index.json", []), []
+        watch = cat["veille"]
+        for m in todo:
+            job = manifest(m, watch["jeu"], watch["noeud"], v.NOW)
+            r = v.run_job_raw(job, "STT-RESULTAT ") or {"modele": m["id"], "depot": m["depot"], "jeu": watch["jeu"],
+                                                         "statut": "echec", "erreur": "aucun résultat dans le journal"}
+            r["date"] = v.NOW.isoformat(timespec="seconds")
+            v.log(f"speech: {line(r)}")
+            index.append(r)
+            night.append(r)
+            state.setdefault("mesures", {})[key(m, watch["jeu"])] = {"date": r["date"], "statut": r.get("statut")}
+            if m.get("decouvert"):
+                state.setdefault("decouverts", {})[m["depot"]] = r["date"]
+            v.s3_write("voix-index.json", index)
+            v.s3_write("voix-etat.json", state)
+        v.notify(f"Banc de transcription : {len(night)} modèle{'s' if len(night) > 1 else ''} cette nuit",
+                 "\n".join(line(r) for r in night))
+        return night
+    except Exception as e:
+        v.log(f"speech: step failed, the chat bench goes on: {e!r}")
+        return []

@@ -1,0 +1,42 @@
+{
+  "apiVersion": "batch/v1",
+  "kind": "Job",
+  "metadata": { "name": "stt-@ID@", "namespace": "banc-modeles", "labels": { "app": "banc-voix" } },
+  "spec": {
+    "backoffLimit": 0,
+    "activeDeadlineSeconds": 1200,
+    "ttlSecondsAfterFinished": 172800,
+    "template": {
+      "metadata": { "labels": { "app": "banc-voix" } },
+      "spec": {
+        "restartPolicy": "Never",
+        "automountServiceAccountToken": false,
+        "nodeSelector": { "kubernetes.io/hostname": "@NOEUD@" },
+        "runtimeClassName": "nvidia-cdi",
+        "containers": [
+          {
+            "name": "banc",
+            "image": "pytorch/pytorch:2.16.0-cuda13.2-cudnn9-runtime",
+            "command": ["python3", "-u", "/banc/@SCRIPT@.py"],
+            "env": [
+              { "name": "VOIX_MODELE", "value": "@MODELE@" },
+              { "name": "VOIX_JEU", "value": "@JEU@" },
+              { "name": "VOIX_NOEUD", "value": "@NOEUD@" },
+              { "name": "NVIDIA_VISIBLE_DEVICES", "value": "@CARTES@" },
+              { "name": "NVIDIA_DRIVER_CAPABILITIES", "value": "compute,utility" }
+            ],
+            "resources": { "requests": { "cpu": "1", "memory": "2Gi" }, "limits": { "memory": "12Gi" } },
+            "volumeMounts": [
+              { "name": "scripts", "mountPath": "/banc", "readOnly": true },
+              { "name": "cache", "mountPath": "/cache" }
+            ]
+          }
+        ],
+        "volumes": [
+          { "name": "scripts", "configMap": { "name": "banc-scripts" } },
+          { "name": "cache", "hostPath": { "path": "/var/lib/banc-voix", "type": "DirectoryOrCreate" } }
+        ]
+      }
+    }
+  }
+}

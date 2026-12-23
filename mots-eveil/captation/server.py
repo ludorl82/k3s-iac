@@ -748,6 +748,9 @@ class Handler(BaseHTTPRequestHandler):
         folder.mkdir(parents=True, exist_ok=True)
         (folder / f"{ident}.wav").write_bytes(self.raw_wav)
         write_json(folder / f"{ident}.json", meta)
+        # The set as it was when recorded, next to its takes: the speech-to-text
+        # bench reads the keys of each sentence there (banc-modeles/stt.py).
+        write_json(DATA_DIR / "phrases" / d["jeu"] / "jeu.json", d)
         log.info("sentence %s %s %s %.1f s", me["locuteur"], phrase, condition, duration)
         self.send(201, dict(meta, chemin=str((folder / f"{ident}.wav").relative_to(DATA_DIR))))
 
