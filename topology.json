@@ -401,6 +401,11 @@
       "to": "cluster:k3s"
     },
     {
+      "from": "workload:qwen-relief/relief-controller",
+      "kind": "part-of",
+      "to": "app:qwen-relief"
+    },
+    {
       "from": "workload:qwen-relief/qwen-relief",
       "kind": "part-of",
       "to": "app:qwen-relief"
@@ -1293,6 +1298,16 @@
         "path": "qwen-relief"
       },
       "source": "argocd/apps/qwen-relief.yaml"
+    },
+    {
+      "id": "workload:qwen-relief/relief-controller",
+      "kind": "workload",
+      "label": "relief-controller",
+      "layer": "cluster",
+      "meta": {
+        "kind": "Deployment"
+      },
+      "source": "qwen-relief/controller.yaml"
     },
     {
       "id": "workload:qwen-relief/qwen-relief",

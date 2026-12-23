@@ -2,9 +2,13 @@
 # does not (the bench takes bob's cards for its runs, and the chat fell back
 # to canned lines for the length of each one).
 #
+# NOT RUNNING most of the time (Ludo, 2026-12-23): the card is for the cluster
+# while qwen4 answers. controller.py sets the replicas, 1 when qwen4 is unloaded
+# or bob is down, 0 once it is back.
+#
 # Qwen3.5-4B Q4_K_M on a GPU node of the cluster that is NOT bob (Frigate's
 # way of choosing, see the affinity below): today stella's RTX 3060 Laptop
-# (6 GB) first, vega's RTX 3050 (8 GB, shared with bge-m3) second. The file is
+# (6 GB) first, vega's RTX 3050 (6 GB, shared with bge-m3) second. The file is
 # the one the bench measured on one card: 79.8 tok/s, 3.5 GiB, base 7/7, tools 4/4, and 2/8 on
 # the Québécois suite: the relief speaks flatter than Bob, and the Worker says
 # so when it is the one answering.
@@ -27,7 +31,7 @@ metadata:
   name: qwen-relief
   namespace: qwen-relief
 spec:
-  replicas: 1
+  replicas: 0  # controller.py's to change; Argo CD ignores this field
   strategy:
     type: Recreate  # one card: the old pod frees the VRAM first
   selector:
