@@ -21,6 +21,10 @@ configMapGenerator:
       - captation/page.html
       - captation/app.js
       - captation/capteur.js
+      - captation/commun.js
+      - captation/phrases.html
+      - captation/phrases.js
+      - captation/phrases.json
       - captation/requirements.txt
   - name: entraineur
     files:

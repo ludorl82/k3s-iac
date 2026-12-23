@@ -51,6 +51,21 @@ the server (format, duration).
   30 s chunks in `ambiance/salle-a-manger/`, then deleted 60 days after the end. A wake-up (the Voice PE goes quiet) drops the chunk in
   progress and the 3 s before it.
 
+### Sentences for speech-to-text: /phrases
+
+Same address, same accounts, another purpose: the sentences of
+`captation/phrases.json` (household commands in Québec French), recorded to
+compare speech-to-text engines on our own voices, microphones and noise.
+
+- Four conditions (close, 2 to 3 m, noisy kitchen, TV on); a take ends by
+  itself after a silence, and a hands-free series goes through 10 sentences.
+- « Commande libre »: say anything, then write what was said.
+- The text of each take can be corrected: `dit` is the reference an engine is
+  scored on, `texte` is only what was asked. `cles` in `phrases.json` lists what
+  a transcript must get right (numbers, acronyms, Québec words).
+- Same privacy as the rest: pseudonyms, everyone sees only their own, deleted
+  apart from the wake words. The trainer never reads this folder.
+
 ### Where the voices go
 
 Only to the NAS, PVC `mots-eveil` (nfs-client), until Ludo
@@ -60,6 +75,7 @@ deletes them. Not S3, not git, not bob's disk.
 mots/<mot>/fiche.json                       phrase, spelling variants, near phrases
 prises/<mot>/<locuteur>/positif|negatif/    <id>.wav + <id>.json (instruction, levels, verdict)
 ambiance/<locuteur>/<jour>/                 <id>.wav + <id>.json (place, verdict of each word)
+phrases/<jeu>/<locuteur>/<condition>/       <id>.wav + <id>.json (sentence asked, what was said)
 modeles/<mot>/actuel/<mot>.json + .tflite   the model that gives the verdict
 reveils/<appareil>/<jour>/                  <id>.wav + <id>.json (score, threshold), deleted after 14 days
 ```
