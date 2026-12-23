@@ -25,21 +25,10 @@ model_list:
       # Haiku 5.5 takes no sampling settings; `user` is HA's conversation id.
       additional_drop_params: ["temperature", "top_p", "user"]
 
-  # Last: the only one left when the Internet is down too. 32k of context, so it
-  # serves the house's agent (~10k tokens) and refuses the phone's (~38k).
-  # Running only while qwen4 is away (qwen-relief/controller.py).
-  - model_name: qwen-relief
-    litellm_params:
-      model: openai/qwen-relief
-      api_base: http://qwen-relief.qwen-relief.svc.cluster.local/relief/v1
-      api_key: none
-      timeout: 30
-      extra_body: { reasoning_effort: "none" }
-
 router_settings:
   num_retries: 0
   fallbacks:
-    - qwen4: ["haiku", "qwen-relief"]
+    - qwen4: ["haiku"]
 
 litellm_settings:
   telemetry: false
