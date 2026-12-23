@@ -311,7 +311,8 @@ enough to answer aloud?**
 - `voix-job.json` with `@SCRIPT@` = `tts`: one run = one Job, started by
   hand, same cache as above (`@JEU@` is not read).
   The sound files stay on the node, in `/var/lib/banc-voix/syntheses/<model>`.
-- Measured: time per sentence, times real time, loading time, video memory.
+- Measured: time per sentence, time to the first sound (the engines « -rapide »
+  speak by pieces), times real time, loading time, video memory.
   Intelligibility comes from the other bench reading the files back
   (`@JEU@` = the model's id). **The accent is not measured: it is listened
   to.**

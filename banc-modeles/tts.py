@@ -135,7 +135,41 @@ def engine_qwen3(model, ref_wav, ref_text, torch):
     return speak
 
 
-ENGINES = {"f5": engine_f5, "qwen3": engine_qwen3}
+def engine_faster_qwen3(model, ref_wav, ref_text, torch):
+    """The same weights on CUDA graphs, spoken by pieces: a generator, so the
+    bench can time the first sound."""
+    from faster_qwen3_tts import FasterQwen3TTS
+    folder = f"{CACHE}/modeles/{model['id']}"
+    snapshot(model["depot"], model["revision"], folder)
+    if model.get("decodeur"):
+        snapshot(model["decodeur"], model.get("decodeur_revision", "main"), folder, "speech_tokenizer")
+    net = FasterQwen3TTS.from_pretrained(folder)
+
+    def speak(text):
+        for sound, rate, _ in net.generate_voice_clone_streaming(
+                text=text, language=model["langue"], ref_audio=ref_wav, ref_text=ref_text,
+                chunk_size=model.get("morceau", 8)):
+            yield sound, rate
+    return speak
+
+
+ENGINES = {"f5": engine_f5, "qwen3": engine_qwen3, "faster-qwen3": engine_faster_qwen3}
+
+
+def spoken(answer, start, clock=time.perf_counter):
+    """(samples, rate, seconds to the first sound). An engine that answers in
+    one piece is heard only once it is done."""
+    if isinstance(answer, tuple):
+        return answer[0], answer[1], clock() - start
+    import numpy
+    pieces, rate, first = [], 0, None
+    for sound, rate in answer:
+        if first is None:
+            first = clock() - start
+        pieces.append(numpy.asarray(sound).reshape(-1))
+    if not pieces:
+        raise RuntimeError("no sound")
+    return numpy.concatenate(pieces), rate, first
 
 
 def card_used():
@@ -186,23 +220,24 @@ def main():
         t = time.time()
         speak = ENGINES[model["adaptateur"]](model, ref_wav, ref_text, torch)
         with torch.inference_mode():
-            speak("Bonjour, ceci est un essai.")                 # warm-up, not timed
+            spoken(speak("Bonjour, ceci est un essai."), 0)      # warm-up, not timed
         load_s = time.time() - t
         torch.cuda.reset_peak_memory_stats()
-        times, lengths = [], []
+        times, lengths, firsts = [], [], []
         for s in sentences["phrases"]:
             torch.cuda.synchronize()
             t = time.perf_counter()
             with torch.inference_mode():
-                sound, rate = speak(spell(s["texte"]) if model.get("nombres_en_lettres") else s["texte"])
+                sound, rate, first = spoken(speak(spell(s["texte"]) if model.get("nombres_en_lettres") else s["texte"]), t)
             torch.cuda.synchronize()
             times.append(time.perf_counter() - t)
+            firsts.append(first)
             lengths.append(len(sound) / rate)
             soundfile.write(f"{out_dir}/{s['id']}.wav", sound, rate, subtype="PCM_16")
             with open(f"{out_dir}/{s['id']}.json", "w") as f:
                 json.dump({"id": s["id"], "dit": s["texte"], "condition": s["genre"], "duree": round(lengths[-1], 2),
-                           "s": round(times[-1], 3)}, f, ensure_ascii=False)
-            log(f"{s['id']}: {lengths[-1]:.1f} s of speech in {times[-1]:.1f} s")
+                           "s": round(times[-1], 3), "premier_son_s": round(first, 3)}, f, ensure_ascii=False)
+            log(f"{s['id']}: {lengths[-1]:.1f} s of speech in {times[-1]:.1f} s, first sound {first:.2f} s")
         used_after = card_used()[1]
     except torch.OutOfMemoryError as e:
         return result(**base, statut="ne_rentre_pas", erreur=str(e)[:200])
@@ -220,6 +255,7 @@ def main():
         log(f"archive failed: {e}")
     result(**base, statut="ok", phrases=len(times), parole_s=round(sum(lengths), 1), chargement_s=round(load_s, 1),
            delai_median_s=round(statistics.median(times), 2), delai_max_s=round(max(times), 2),
+           premier_son_median_s=round(statistics.median(firsts), 2), premier_son_max_s=round(max(firsts), 2),
            temps_reel=round(sum(lengths) / sum(times), 2), hz=rate,
            vram_pic_mio=round(torch.cuda.max_memory_reserved() / 2**20), vram_carte_mio=used_after - used_before,
            sortie=out_dir)
