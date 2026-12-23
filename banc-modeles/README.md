@@ -71,6 +71,30 @@ before.
 Same API for both engines (`/v1/chat/completions`, streamed), temperature 0,
 fixed context (`mesure.contexte`) so the numbers compare.
 
+## Context sizes
+
+Every measurement above runs with 8k of context, almost empty. `contextes` in
+`catalogue.json` adds a second kind of run: the `reference` models, under
+llama.cpp, at 8k, 32k and 128k, with the context **nearly full**. 8k is
+measured again that way on purpose: the three sizes only compare if they are
+filled the same. No suites, no demonstration.
+
+- One run per model, set of cards and size, not repeated on a new version.
+  They come last in the plan, within `mesures_par_nuit`.
+- `perf.ttft_plein_s` (reading the whole prompt), `prefill_jps`, `decode_jps`
+  and the peak video memory. Up to `repetitions` passes, fewer when one takes
+  minutes.
+- `kv`: precision of the cache, passed to `-ctk` and `-ctv`. `f16` is
+  llama.cpp's default, so what the 8k runs always used. `q8_0` takes about
+  half the memory; changing the value measures every size again, next to the
+  first ones.
+- Status `contexte_trop_grand`: the model was made for less (Hugging Face reads
+  it in the GGUF header). Known at download time, no GPU used. A size that does
+  not fit rules out the larger ones on the same cards.
+- Kept apart: `contextes.json` in the bucket, `contextes` in `etat.json` and in
+  the public file. `index.json` and `mesures` hold only the usual runs, because
+  their readers take a model's latest one.
+
 ## The models on disk
 
 bob keeps them on their own volume, `/mnt/modeles` (nixos-iac, `hosts/bob`),

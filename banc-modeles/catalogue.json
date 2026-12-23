@@ -148,5 +148,10 @@
     "contexte": 8192,
     "repetitions": 3,
     "jetons_generes": 256
+  },
+  "contextes": {
+    "_doc": "How size costs speed and memory: every « reference » model under llama.cpp, once per set of cards and per size, with the context nearly FULL (README, « Context sizes »). Last in the plan. « kv »: precision of the cache, f16 (llama.cpp's default) or q8_0.",
+    "tailles": [8192, 32768, 131072],
+    "kv": "f16"
   }
 }
