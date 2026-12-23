@@ -73,6 +73,17 @@ def http(method, url, body=None, timeout=60, headers=None):
 COMPANION = re.compile(r"mmproj|(^|/)(mtp|dflash|draft|eagle\d*)[-_./]", re.I)
 
 
+def max_context(repo):
+    """The longest context the model was made for, as Hugging Face reads it in
+    the GGUF header. None = unknown: the run itself will tell."""
+    try:
+        info = http("GET", f"https://huggingface.co/api/models/{repo}?expand[]=gguf")
+        return int((info.get("gguf") or {}).get("context_length") or 0) or None
+    except (OSError, ValueError) as e:
+        log(f"maximum context of {repo} unknown: {e}")
+        return None
+
+
 def gguf_files(repo, quant):
     """The files of the Hugging Face repo that carry the requested
     quantization (a single file, or every part of a split GGUF). The
@@ -164,6 +175,8 @@ def prefetch():
         else:
             return result(statut="introuvable", detail=f"aucun GGUF {quants} dans {repo}")
         size = sum(f.get("size", 0) for f in files)
+        if PARAMS.get("rempli") and (top := max_context(repo)) and top < CONTEXT:
+            return result(statut="contexte_trop_grand", quant=quant, taille_go=round(size / 1e9, 1), contexte_max=top)
         if size / 1e9 > MAX_SIZE_GB:
             return result(statut="trop_gros", quant=quant, taille_go=round(size / 1e9, 1))
         base = f"{CACHE}/gguf/{repo}"
@@ -376,7 +389,7 @@ def model_name():
     return SOURCE if ENGINE == "ollama" else "banc"
 
 
-def stream(messages, max_tokens):
+def stream(messages, max_tokens, timeout=600):
     """One streamed request. Returns (time to first token, total duration,
     prompt tokens, generated tokens). The first token also counts reasoning
     (reasoning_content): that is when the model starts answering."""
@@ -386,7 +399,7 @@ def stream(messages, max_tokens):
                                  headers={"Content-Type": "application/json"})
     t0 = time.time()
     first, chunks, usage = None, 0, {}
-    with urllib.request.urlopen(req, timeout=600) as r:
+    with urllib.request.urlopen(req, timeout=timeout) as r:
         for raw in r:
             line = raw.decode("utf-8", "replace").strip()
             if not line.startswith("data:") or line == "data: [DONE]":
@@ -435,6 +448,39 @@ def performance():
             "ttft_long_s": med(long_, "ttft_s"), "prefill_jps": med(long_, "prefill_jps"),
             "jetons_prompt_long": med(long_, "jetons_prompt"),
             "passes": {"courtes": short, "longues": long_}}
+
+
+def filled_performance():
+    """Speeds with the context nearly full, whatever its size: the prompt takes
+    all of it but room for the answer. An empty 128k context costs memory only;
+    a full one is also slower to read and to write from. Up to REPETITIONS
+    passes, as many as the Job's time allows: one can take minutes."""
+    sample = 10
+    counted = len(http("POST", f"{URL}/tokenize", {"content": LONG_TEXT * sample})["tokens"])
+    paragraphs = (CONTEXT - TOKENS - 512) * sample // counted
+    end = START + float(PARAMS.get("minutes", 20)) * 60 - 60
+    passes, longest = [], 0
+    while len(passes) < REPETITIONS and (not passes or time.time() + 1.2 * longest < end):
+        t = time.time()
+        # The date first: nothing of the previous pass can be reused.
+        text = f"Passe {len(passes)} du {t}.\n" + LONG_TEXT * paragraphs
+        ttft, _, prompt, tokens, decode = stream(
+            [{"role": "user", "content": text + "\nRaconte l'histoire du hockey au Québec en environ 200 mots."}],
+            TOKENS, timeout=max(60, end - t))
+        if prompt < 0.8 * CONTEXT:
+            raise RuntimeError(f"contexte pas rempli : {prompt} jetons sur {CONTEXT}")
+        longest = max(longest, time.time() - t)
+        passes.append({"ttft_s": round(ttft, 3), "jetons_prompt": prompt, "jetons": tokens,
+                       "prefill_jps": round(prompt / ttft, 1) if ttft > 0 else None,
+                       "decode_jps": round((tokens - 1) / decode, 1) if decode > 0 and tokens > 1 else None})
+        log(f"pass {len(passes)}: {passes[-1]}")
+
+    def med(key):
+        v = [p[key] for p in passes if p[key] is not None]
+        return round(statistics.median(v), 3) if v else None
+
+    return {"ttft_plein_s": med("ttft_s"), "decode_jps": med("decode_jps"), "prefill_jps": med("prefill_jps"),
+            "jetons_prompt": med("jetons_prompt"), "passes": passes}
 
 
 class OutOfTime(Exception):
@@ -787,11 +833,14 @@ def measure():
             # llama.cpp loaded the model before answering 200 on /health.
             out["chargement_s"] = out["pret_s"]
             out["part_gpu"] = 1.0
-        out["perf"] = performance()
-        global QUALITY_END
-        QUALITY_END = quality_end(out["perf"].get("decode_jps"))
-        out["qualite"] = quality()
-        out["demo"] = demonstration()
+        if PARAMS.get("rempli"):
+            out["perf"] = filled_performance()
+        else:
+            out["perf"] = performance()
+            global QUALITY_END
+            QUALITY_END = quality_end(out["perf"].get("decode_jps"))
+            out["qualite"] = quality()
+            out["demo"] = demonstration()
     except DoesNotFit as e:
         # A result, not a failure: the model does not fit on these cards.
         out["statut"] = "ne_rentre_pas"

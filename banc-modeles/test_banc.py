@@ -283,5 +283,136 @@ class Cache(unittest.TestCase):
             self.assertGreater(left(11.5), 4 * banc.DEMO_TOKENS / 11.5)
 
 
+class Contexts(unittest.TestCase):
+    ROW = {"date": "2026-12-24T05:00:12+00:00", "moteur": "llamacpp", "version": "b1", "modele": "qwen3-8b",
+           "config": "1x3060", "statut": "ok", "quant": "Q4_K_M", "decode_jps": 41.5, "contexte": 32768,
+           "cache_kv": "f16", "ttft_plein_s": 21.4, "jetons_prompt": 31900, "qualite": {}}
+
+    def setUp(self):
+        self.enterContext(mock.patch.object(veille, "CONTEXT_ROWS", []))
+        self.enterContext(mock.patch.object(veille, "s3_write"))
+
+    def item(self, size=32768, config="1x3060"):
+        return next(i for i in veille.context_plan("b1", {}) if i["modele"]["id"] == "qwen3-8b"
+                    and i["contexte"] == size and i["config"]["id"] == config)
+
+    def test_plan_is_last_unique_and_done_once(self):
+        plan = veille.context_plan("b1", {})
+        self.assertEqual(len(plan), len({i["cle"] for i in plan}))
+        self.assertTrue(all(i["modele"].get("reference") for i in plan))
+        self.assertNotIn("3x3060-1x3050", {i["config"]["id"] for i in plan})
+        self.assertEqual([i["contexte"] for i in plan[:3]], [8192, 32768, 131072])
+        state = {}
+        for i in plan:
+            veille.record(state, [], i, {"statut": "ok"})
+        self.assertEqual(veille.context_plan("b2", state), [])
+        self.assertEqual(veille.context_plan(None, {}), [])
+        with mock.patch.object(veille, "version_to_measure", lambda e, s: "b1"), \
+                mock.patch.object(veille, "discoveries", lambda s: []), \
+                mock.patch.dict(veille.LIMITS, mesures_par_nuit=999):
+            kinds = [bool(i.get("contexte")) for i in veille.make_plan({})[1]]
+        self.assertEqual(kinds, sorted(kinds))
+        self.assertEqual(sum(kinds), len(plan))
+
+    def test_the_usual_index_never_gets_one(self):
+        state, index = {}, []
+        veille.record(state, index, self.item(), {"statut": "ok", "perf": {"ttft_plein_s": 2, "decode_jps": 3}})
+        self.assertEqual((index, state.get("mesures")), ([], None))
+        self.assertEqual((veille.CONTEXT_ROWS[0]["contexte"], veille.CONTEXT_ROWS[0]["ttft_plein_s"]), (32768, 2))
+
+    def test_a_smaller_size_that_did_not_fit_settles_the_larger(self):
+        state = {}
+        veille.record(state, [], self.item(), {"statut": "ne_rentre_pas"})
+        self.assertEqual(veille.smaller_did_not_fit(self.item(131072), state), 32768)
+        self.assertIsNone(veille.smaller_did_not_fit(self.item(8192), state))
+        self.assertIsNone(veille.smaller_did_not_fit(self.item(131072, "3x3060"), state))
+
+    def test_server_arguments(self):
+        spec = veille.manifest("x", self.item(), "mesure", "f")["spec"]["template"]["spec"]
+        args = " ".join(spec["initContainers"][0]["args"])
+        self.assertIn("-c 32768 ", args)
+        self.assertIn("-np 1 --cache-ram 0 -ctk f16 -ctv f16", args)
+        params = json.loads(next(e["value"] for e in spec["containers"][0]["env"] if e["name"] == "BANC_PARAMS"))
+        self.assertEqual((params["contexte"], params["rempli"]), (32768, True))
+        usual = {k: v for k, v in self.item().items() if k not in ("contexte", "kv")}
+        args = veille.manifest("x", usual, "mesure", "f")["spec"]["template"]["spec"]["initContainers"][0]["args"]
+        self.assertIn("8192", args)
+        self.assertNotIn("-ctk", args)
+
+    def test_public_rows(self):
+        out = veille.public_context_row(self.ROW)
+        self.assertEqual((out["contexte"], out["cache_kv"], out["ttft_plein_s"]), (32768, "f16", 21.4))
+        self.assertEqual(veille.public_context_row({**self.ROW, "statut": "contexte_trop_grand"})["statut"],
+                         "contexte_trop_grand")
+        for bad in ({"contexte": 5}, {"contexte": None}, {"cache_kv": "<b>"}, {"modele": "<b>"}, {"statut": "x"}):
+            self.assertIsNone(veille.public_context_row({**self.ROW, **bad}))
+
+    def test_night_summary_names_the_sizes(self):
+        with mock.patch.object(veille, "notify") as sent:
+            veille.ntfy_summary([{**self.ROW, "contexte": 131072, "statut": "ne_rentre_pas"}, self.ROW])
+        self.assertEqual(sent.call_args.args[1],
+                         "qwen3-8b, contexte plein (llama.cpp b1) : 1 carte 32k 41,5 j/s ; 1 carte 128k : n'entre pas")
+
+    def fill(self, size, counted, prompt=None):
+        """filled_performance() against a server of `counted` tokens a paragraph."""
+        def stream(messages, max_tokens, timeout):
+            n = messages[0]["content"].count(banc.LONG_TEXT) * counted
+            self.assertLess(n + max_tokens, size)
+            return 10.0, 12.0, prompt or n, 101, 2.0
+        with mock.patch.object(banc, "CONTEXT", size), mock.patch.object(banc, "stream", stream), \
+                mock.patch.object(banc, "http", lambda *a, **k: {"tokens": [0] * 10 * counted}):
+            return banc.filled_performance()
+
+    def test_the_prompt_fills_the_context(self):
+        for size in veille.CONTEXTS["tailles"]:
+            perf = self.fill(size, 130)
+            self.assertGreater(perf["jetons_prompt"], 0.85 * size)
+            self.assertEqual((perf["decode_jps"], perf["ttft_plein_s"], len(perf["passes"])), (50.0, 10.0, 3))
+        with self.assertRaisesRegex(RuntimeError, "pas rempli"):
+            self.fill(32768, 130, prompt=8192)
+
+    def test_a_model_made_for_less_is_said_before_the_gpu(self):
+        def answer(method, url, *a, **k):
+            return tree("M-Q4_K_M.gguf") if "/tree/" in url else {"gguf": {"context_length": 40960}}
+        for size, status in ((131072, "contexte_trop_grand"), (32768, "ok")):
+            with mock.patch.multiple(banc, ENGINE="llamacpp", SOURCE="o/r:Q4_K_M", CONTEXT=size, http=answer), \
+                    mock.patch.dict(banc.PARAMS, rempli=True), mock.patch.object(banc, "fetch"), \
+                    mock.patch.object(banc, "check_room"), mock.patch.object(banc, "result") as result:
+                banc.prefetch()
+            self.assertEqual(result.call_args.kwargs["statut"], status)
+
+    def night(self, plan, answers):
+        """main() with every machine replaced; `answers`: run_job's results."""
+        calls = []
+
+        def job(item, mode, file=None):
+            calls.append((mode, item["contexte"]))
+            return dict(answers[mode, item["contexte"]])
+        with mock.patch.multiple(veille, make_plan=lambda s: ({"llamacpp": "b1"}, plan), run_job=job,
+                                 s3_read=lambda key, default: default, cache_job=lambda *a: True,
+                                 wait_for_lease=mock.DEFAULT, start_relief=mock.DEFAULT, ssh_bob=mock.DEFAULT,
+                                 kuma_monitor=lambda pause: True, publish=mock.DEFAULT, notify=mock.DEFAULT) as m, \
+                mock.patch.object(veille.veille_voix, "step", lambda v: []):
+            m["publish"].return_value = True
+            return veille.main(), calls, m
+
+    def test_a_night(self):
+        fits = {"statut": "ok", "fichier": "f", "quant": "Q4_K_M", "taille_go": 5}
+        plan = [self.item(s) for s in (8192, 32768, 131072)]
+        code, calls, m = self.night(plan, {
+            ("prefetch", 8192): fits, ("prefetch", 32768): fits, ("prefetch", 131072): fits,
+            ("mesure", 8192): {"statut": "ok", "perf": {"decode_jps": 50}}, ("mesure", 32768): {"statut": "ne_rentre_pas"}})
+        self.assertEqual(code, 0)
+        self.assertEqual([c for c in calls if c[0] == "mesure"], [("mesure", 8192), ("mesure", 32768)])
+        self.assertEqual([r["statut"] for r in veille.CONTEXT_ROWS], ["ok", "ne_rentre_pas", "ne_rentre_pas"])
+        self.assertEqual([c.args[0] for c in m["ssh_bob"].call_args_list], ["pause", "reprise"])
+
+    def test_answers_known_at_download_time_leave_bob_alone(self):
+        code, _, m = self.night([self.item(131072)], {("prefetch", 131072): {"statut": "contexte_trop_grand"}})
+        self.assertEqual(code, 0)
+        m["ssh_bob"].assert_not_called()
+        m["publish"].assert_called_once()
+
+
 if __name__ == "__main__":
     unittest.main()

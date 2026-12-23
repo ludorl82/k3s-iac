@@ -68,6 +68,7 @@ with open(os.path.join(HERE, "catalogue.json")) as f:
     CATALOG = json.load(f)
 LIMITS = CATALOG["limites"]
 CACHE = CATALOG["cache"]
+CONTEXTS = CATALOG.get("contextes") or {"tailles": [], "kv": "f16"}
 SUITES_VERSION = CATALOG.get("suites", {}).get("version", 1)
 
 
@@ -234,7 +235,43 @@ def make_plan(state):
                     continue
                 plan.append({"cle": key, "moteur": engine, "version": version, "modele": model, "config": config,
                              "image": CATALOG["moteurs"][engine]["image"].format(version=version)})
+    plan += context_plan(versions.get("llamacpp"), state)
     return versions, plan[:LIMITS["mesures_par_nuit"]]
+
+
+def context_plan(version, state):
+    """The context sizes still to measure, smallest first for each model and
+    set of cards. After everything else: they wait for a night with room."""
+    plan, done, kv = [], state.get("contextes", {}), CONTEXTS["kv"]
+    for model in CATALOG["modeles"]:
+        if not version or not model.get("reference") or "llamacpp" not in model:
+            continue
+        for config in CATALOG["configs"]:
+            if config["id"] not in model.get("configs", [c["id"] for c in CATALOG["configs"] if not c.get("sur_demande")]):
+                continue
+            for size in sorted(CONTEXTS["tailles"]):
+                if context_key(model["id"], config["id"], size, kv) not in done:
+                    plan.append({"cle": f"contexte|{version}|{model['id']}|{config['id']}|{size}-{kv}",
+                                 "moteur": "llamacpp", "version": version, "modele": model, "config": config,
+                                 "contexte": size, "kv": kv,
+                                 "image": CATALOG["moteurs"]["llamacpp"]["image"].format(version=version)})
+    return plan
+
+
+def context_key(model_id, config_id, size, kv):
+    """Without the engine's version: a size is measured once, not at each one."""
+    return f"{model_id}|{config_id}|{size}|{kv}"
+
+
+def smaller_did_not_fit(item, state):
+    """The smaller size that did not fit on the same cards, if there is one:
+    the larger cannot either, and bob's window is short."""
+    for size in sorted(CONTEXTS["tailles"]):
+        if size < item["contexte"]:
+            seen = state.get("contextes", {}).get(context_key(item["modele"]["id"], item["config"]["id"], size, item["kv"]))
+            if seen and seen["statut"] == "ne_rentre_pas":
+                return size
+    return None
 
 
 # --------------------------------------------------------------------------
@@ -386,6 +423,8 @@ def manifest(name, item, mode, file=None):
     params = dict(CATALOG["mesure"], minutes=minutes_for(item["modele"]),
                   taille_max_go=item["modele"].get("taille_max_go", LIMITS["taille_max_go"]),
                   libre_min_go=CACHE["libre_min_go"])
+    if item.get("contexte"):
+        params.update(contexte=item["contexte"], rempli=True)
     gpu = mode == "mesure"
     cards = config["cartes"] if gpu else "void"
     url = "http://127.0.0.1:11434" if engine == "ollama" else "http://127.0.0.1:8080"
@@ -398,6 +437,10 @@ def manifest(name, item, mode, file=None):
         server = {"args": ["-m", f"/cache/{file}", "-ngl", "999", "-c", str(params["contexte"]),
                            "--host", "127.0.0.1", "--port", "8080", "--jinja",
                            *item["modele"].get("args_llamacpp", [])], "env": []}
+        if item.get("contexte"):
+            # One slot, so the whole context is one prompt's; no copy of the
+            # prompts in RAM, several GB each at 128k.
+            server["args"] += ["-np", "1", "--cache-ram", "0", "-ctk", item["kv"], "-ctv", item["kv"]]
     server.update(name="serveur", image=item["image"], restartPolicy="Always",
                   volumeMounts=[{"name": "cache", "mountPath": "/cache"}],
                   resources={"requests": {"cpu": "1", "memory": "4Gi"}})
@@ -532,7 +575,9 @@ def wait_for_lease(minutes=None, step=300):
 
 def summarize(s3_key, item, r):
     perf = r.get("perf") or {}
-    return {"cle": item["cle"], "fichier": s3_key, "date": NOW.isoformat(timespec="seconds"),
+    context = {"contexte": item["contexte"], "cache_kv": item["kv"], "ttft_plein_s": perf.get("ttft_plein_s"),
+               "jetons_prompt": perf.get("jetons_prompt")} if item.get("contexte") else {}
+    return {**context, "cle": item["cle"], "fichier": s3_key, "date": NOW.isoformat(timespec="seconds"),
             "moteur": item["moteur"], "version": item["version"], "modele": item["modele"]["id"],
             "config": item["config"]["id"], "statut": r.get("statut"), "quant": r.get("quant"),
             "taille_go": r.get("taille_go"),
@@ -547,6 +592,17 @@ def record(state, index, item, r, start_vram=None):
     full = {"schema": 1, "date": NOW.isoformat(timespec="seconds"), "moteur": item["moteur"],
             "version": item["version"], "image": item["image"], "modele": item["modele"],
             "config": item["config"], "vram_depart": start_vram, **r}
+    if item.get("contexte"):
+        # A list of their own: whoever reads index.json takes a model's latest
+        # run, and must not land on a speed with the context full.
+        full.update(contexte=item["contexte"], cache_kv=item["kv"])
+        s3_write(s3_key, full)
+        state.setdefault("contextes", {})[context_key(item["modele"]["id"], item["config"]["id"], item["contexte"],
+                                                      item["kv"])] = {"fichier": s3_key, "statut": r.get("statut")}
+        CONTEXT_ROWS.append(summarize(s3_key, item, r))
+        s3_write("etat.json", state)
+        s3_write("contextes.json", CONTEXT_ROWS)
+        return
     s3_write(s3_key, full)
     state.setdefault("mesures", {})[item["cle"]] = s3_key
     index.append(summarize(s3_key, item, r))
@@ -554,7 +610,11 @@ def record(state, index, item, r, start_vram=None):
     s3_write("index.json", index)
 
 
+CONTEXT_ROWS = []          # contextes.json, read once by main()
+
+
 def main():
+    CONTEXT_ROWS[:] = s3_read("contextes.json", [])
     if PUBLISH_ONLY:
         return 0 if publish(s3_read("index.json", [])) else 1
     # The speech bench first: on another node, it stops nothing. Two Jobs of
@@ -588,16 +648,18 @@ def main():
     cache_job("menage", measured if safe else {})
 
     # 1. Downloads, without a GPU, once per (engine, source).
-    prefetched, ready = {}, []
+    prefetched, ready, answered = {}, [], 0
     for item in plan:
-        source = (item["moteur"], item["modele"][item["moteur"]])
+        # The size too: the download also says whether the model goes that far.
+        source = (item["moteur"], item["modele"][item["moteur"]], item.get("contexte"))
         if source not in prefetched:
             prefetched[source] = run_job(item, "prefetch")
         pre = prefetched[source]
         if pre.get("statut") == "ok":
             ready.append((item, pre.get("fichier"), pre.get("taille_go"), pre.get("quant")))
-        elif pre.get("statut") in ("trop_gros", "introuvable"):
+        elif pre.get("statut") in ("trop_gros", "introuvable", "contexte_trop_grand"):
             record(state, index, item, pre)              # final answer, no retry
+            answered += 1
         else:
             log(f"download failed, retrying next night: {item['cle']} {pre}")
             LAGS.extend(e for e in pre.get("erreurs", []) if e.startswith("disque plein") and e not in LAGS)
@@ -605,6 +667,9 @@ def main():
         if item["modele"].get("decouvert"):
             state.setdefault("decouverts", {})[item["modele"]["decouvert"]] = NOW.isoformat()
     s3_write("etat.json", state)
+    if not ready and answered == len(plan):
+        SUMMARY[0] = f"{answered} réponse(s) sans mesure"
+        return 0 if publish(index) else 1
     if not ready:
         SUMMARY[0] = "aucun téléchargement réussi"
         return 1
@@ -632,6 +697,11 @@ def main():
                     log(f"{item['cle']}: unsupported (seen on {rejection['config_vue']}), skipped")
                     record(state, index, item, {k: v for k, v in rejection.items() if k != "vram"}, start_vram)
                     continue
+                if item.get("contexte") and (smaller := smaller_did_not_fit(item, state)):
+                    log(f"{item['cle']}: {smaller} already did not fit, skipped")
+                    record(state, index, item, {"statut": "ne_rentre_pas", "deduit_de": smaller, "taille_go": size,
+                                                "quant": quant}, start_vram)
+                    continue
                 r = run_job(item, "mesure", file)
                 r.setdefault("taille_go", size)
                 r.setdefault("quant", quant)
@@ -652,7 +722,7 @@ def main():
     SUMMARY[0] = f"{len(ready)} mesures, {failures} en échec"
     if rejected:
         SUMMARY[0] += f", {len(rejected)} modèle(s) non pris en charge"
-    night = [r for r in index if r.get("date") == NOW.isoformat(timespec="seconds")]
+    night = [r for r in index + CONTEXT_ROWS if r.get("date") == NOW.isoformat(timespec="seconds")]
     ntfy_summary(night)
     if not publish(index):
         SUMMARY[0] += " ; fichier public NON publié"
@@ -687,6 +757,7 @@ SUITE_LABELS = {"base": "base", "outils-ha": "outils", "quebecois": "québécois
                 "nuit-verdicts": "verdicts de nuit", "outils-mcp": "outils MCP"}
 CARD_LABELS = {"1x3060": "1 carte", "3x3060": "3 cartes", "3x3060-1x3050": "4 cartes"}
 STATUS_LABELS = {"ne_rentre_pas": "n'entre pas", "trop_gros": "trop gros", "echec": "échec",
+                 "contexte_trop_grand": "plus que son maximum",
                  "introuvable": "introuvable", "non_supporte": "non pris en charge par le moteur"}
 
 
@@ -716,6 +787,21 @@ def public_row(r):
             out[k] = v
     out["qualite"] = {k: v for k, v in (r.get("qualite") or {}).items()
                       if k in SUITES and SCORE_OK.match(str(v))}
+    return out
+
+
+def public_context_row(r):
+    """The same for a row of contextes.json: a list apart in the public file,
+    so that a page reading « mesures » never mixes the two."""
+    capped = r.get("statut") == "contexte_trop_grand"
+    out = public_row({**r, "statut": "ok"} if capped else r)
+    if not out or r.get("contexte") not in CONTEXTS["tailles"] or r.get("cache_kv") not in ("f16", "q8_0"):
+        return None
+    del out["qualite"]
+    out.update(statut=r["statut"], contexte=r["contexte"], cache_kv=r["cache_kv"])
+    for k in ("ttft_plein_s", "jetons_prompt"):
+        if isinstance(r.get(k), (int, float)) and not isinstance(r.get(k), bool) and 0 <= r[k] < 1e7:
+            out[k] = r[k]
     return out
 
 
@@ -758,7 +844,8 @@ def publish(index):
     public = {"schema": 1, "genere": generated,
               "configs": {c["id"]: c["libelle"] for c in CATALOG["configs"]},
               "tests": SUITES,
-              "mesures": rows}
+              "mesures": rows,
+              "contextes": [x for x in (public_context_row(r) for r in CONTEXT_ROWS) if x]}
     body = json.dumps(public, ensure_ascii=False)
     if not upload_r2(body):
         return False
@@ -784,13 +871,16 @@ def ntfy_summary(night):
     for r in night:
         if is_excluded(r.get("modele", "")):
             continue
-        key = (r["modele"].removeprefix("hf-"), ENGINE_LABELS.get(r["moteur"], r["moteur"]), r["version"])
+        kind = ", contexte plein" if r.get("contexte") else ""
+        key = (r["modele"].removeprefix("hf-") + kind, ENGINE_LABELS.get(r["moteur"], r["moteur"]), r["version"])
         groups.setdefault(key, []).append(r)
     lines = []
     for (model, engine, version), rs in groups.items():
         parts = []
-        for r in sorted(rs, key=lambda r: r["config"]):
+        for r in sorted(rs, key=lambda r: (r["config"], r.get("contexte", 0))):
             cards = CARD_LABELS.get(r["config"], r["config"])
+            if r.get("contexte"):
+                cards += f" {r['contexte'] // 1024}k"
             if r.get("statut") == "ok":
                 q = r.get("qualite") or {}
                 parts.append(f"{cards} {str(r.get('decode_jps')).replace('.', ',')} j/s" + "".join(
