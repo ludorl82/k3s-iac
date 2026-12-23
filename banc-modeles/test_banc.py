@@ -12,6 +12,8 @@ os.environ.update(BANC_MOTEUR="ollama", BANC_SOURCE="qwen3:8b", BANC_URL="http:/
 import banc  # noqa: E402
 import veille  # noqa: E402
 
+DISCOVERIES = veille.discoveries  # some tests replace it
+
 
 def tree(*paths):
     return [{"type": "file", "path": p, "size": 1} for p in paths]
@@ -55,6 +57,30 @@ class Quantization(unittest.TestCase):
             self.assertEqual(veille.public_row({**row, "quant": q})["quant"], q)
         for q in ("<b>", "-x", "a b", "Q" * 21, None):
             self.assertNotIn("quant", veille.public_row({**row, "quant": q}))
+
+
+class Discovery(unittest.TestCase):
+    def find(self, repos, state=None):
+        def answer(url, *a, **k):
+            author = url.split("author=")[1].split("&")[0]
+            return [{"id": r, "createdAt": veille.NOW.isoformat(), "downloads": 10**6,
+                     "gguf": {"total": params}} for r, params in repos if r.startswith(author + "/")]
+        with mock.patch.object(veille, "get_json", answer):
+            return [m["decouvert"] for m in DISCOVERIES(state or {})]
+
+    def test_a_measured_id_does_not_take_the_place(self):
+        state = {"mesures": {"llamacpp|v1|hf-a-model|3x3060": "x"}}
+        self.assertEqual(self.find([("unsloth/A-Model-GGUF", 8e9), ("unsloth/B-Model-GGUF", 8e9)], state),
+                         ["unsloth/B-Model-GGUF"])
+
+    def test_a_catalogue_model_is_not_discovered(self):
+        self.assertEqual(self.find([("google/gemma-4-12B-it-qat-q4_0-gguf", 12e9),
+                                    ("unsloth/Zed-GGUF", 8e9)]), ["unsloth/Zed-GGUF"])
+
+    def test_drafts_and_tiny_models_are_left_out(self):
+        self.assertEqual(self.find([("openbmb/A-15B-DSpark-GGUF", 8e9), ("openbmb/A-15B-mtp-GGUF", 8e9),
+                                    ("LiquidAI/Small-GGUF", 4e8), ("unsloth/Zed-GGUF", 8e9)]),
+                         ["unsloth/Zed-GGUF"])
 
 
 class Plan(unittest.TestCase):

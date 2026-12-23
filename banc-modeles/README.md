@@ -213,7 +213,7 @@ After a night with measurements (a night with nothing new says nothing):
 `decouverte.exclure` in `catalogue.json` filters out test models (ggml-org
 publishes `spec-for-testing` for its CI): never discovered, never published.
 
-Discovery only keeps repos whose Hugging Face tag (`pipeline_tag`) is a
+Discovery takes `par_nuit` models a night, chosen after setting aside those\nthe catalogue names and those whose id was already measured (two authors\noften publish the same model). Repos under `params_min_milliards` are draft\nor test models.\n\nDiscovery only keeps repos whose Hugging Face tag (`pipeline_tag`) is a
 chat model: `text-generation`, `image-text-to-text`, `any-to-any`, or no tag
 at all (the prod Qwen3.8-27B has none). A text-to-image GGUF (MOSS-Image,
 2026-11-04: `unknown model architecture: 'moss_image'`), a speech or an
