@@ -21,3 +21,7 @@ jobs:
         run: |
           pip install --quiet pyflakes==3.4.0
           python3 -m pyflakes mots-eveil
+      - name: wake-word evaluation, unit tests
+        run: |
+          pip install --quiet numpy==2.2.6
+          python3 mots-eveil/entraineur/test_evaluation.py -v
