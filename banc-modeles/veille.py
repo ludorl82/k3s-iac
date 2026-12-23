@@ -162,6 +162,11 @@ def discoveries(state):
     """Recent GGUF models from the followed authors, under the maximum size."""
     d = CATALOG["decouverte"]
     seen = state.get("decouverts", {})
+    # What make_plan would drop anyway must go before the `par_nuit` cut: a
+    # repo that shares its id with a measured model (unsloth and ggml-org both
+    # publish Muse-Glimmer) took the night's only place and nothing was run.
+    named = {m["llamacpp"].split(":")[0] for m in CATALOG["modeles"] if "llamacpp" in m}
+    taken = {m["id"] for m in CATALOG["modeles"]} | {k.split("|")[2] for k in state.get("mesures", {})}
     excluded = [re.compile(x) for x in d.get("exclure", [])]
     found = []
     for author in d["auteurs"]:
@@ -171,9 +176,10 @@ def discoveries(state):
         for m in get_json(f"https://huggingface.co/api/models?{q}"):
             created = dt.datetime.fromisoformat(m["createdAt"].replace("Z", "+00:00"))
             params = (m.get("gguf") or {}).get("total") or 0
-            if (m["id"] in seen or any(x.search(m["id"]) for x in excluded)
+            model_id = "hf-" + m["id"].split("/")[-1].lower().removesuffix("-gguf")
+            if (m["id"] in seen or m["id"] in named or model_id in taken or any(x.search(m["id"]) for x in excluded)
                     or NOW - created > dt.timedelta(days=d["age_max_jours"])
-                    or not 0 < params <= d["params_max_milliards"] * 1e9
+                    or not d["params_min_milliards"] * 1e9 <= params <= d["params_max_milliards"] * 1e9
                     or m.get("downloads", 0) < d["telechargements_min"]
                     # The bench measures chat models: a text-to-image GGUF
                     # (MOSS-Image, 2026-11-04), a speech recognition or an
@@ -181,7 +187,7 @@ def discoveries(state):
                     # try it, the prod Qwen3.8-27B has none.
                     or (m.get("pipeline_tag") or None) not in CHAT_TASKS):
                 continue
-            found.append({"id": "hf-" + m["id"].split("/")[-1].lower().removesuffix("-gguf"),
+            found.append({"id": model_id,
                           "llamacpp": f"{m['id']}:{'|'.join(d['quants'])}", "decouvert": m["id"],
                           "note": f"découvert sur Hugging Face, {params / 1e9:.1f} G paramètres, "
                                   f"{(m.get('gguf') or {}).get('architecture', '?')}"})
