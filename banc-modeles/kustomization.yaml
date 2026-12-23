@@ -25,6 +25,14 @@ configMapGenerator:
       - test-outils-ha.json
       - test-nuit-verdicts.json
       - test-outils-mcp.json
+      # The two speech benches, and their side of the night watch.
+      - veille_voix.py
+      - voix-job.json
+      - stt.py
+      - stt-catalogue.json
+      - tts.py
+      - tts-catalogue.json
+      - tts-phrases.json
 
 generatorOptions:
   disableNameSuffixHash: true
