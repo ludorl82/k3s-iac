@@ -17,9 +17,9 @@
 #
 # The model file lives on the node (hostPath), as bge-m3's does. On stella it
 # was copied from bob's bench cache on 2026-12-22 (labo history.md), so nothing
-# is fetched there. On a node that has never held the file the init container
-# stops with a message instead of downloading 3 GB unasked: copy the file
-# there first (vega does not have it yet).
+# is fetched there. On a node that has never held the file (vega, today) the
+# init container downloads it once from Hugging Face (3.0 GB), checked against
+# the same sum.
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -68,10 +68,12 @@ spec:
               if [ -f "$f" ] && echo "$sum  $f" | sha256sum -c --quiet; then
                 echo "model already here"; exit 0
               fi
-              # Not fetched from here (yet): put the file on this node first,
-              # from bob's bench cache or from
-              # huggingface.co/ggml-org/Qwen3.5-4B-GGUF (3.0 GB).
-              echo "no model file on this node: $f"; exit 1
+              # A node that has never held the file fetches it once (3.0 GB),
+              # checked against the same sum (Ludo, 2026-12-22).
+              curl -fSL --retry 5 -C - -o "$f.part" \
+                https://huggingface.co/ggml-org/Qwen3.5-4B-GGUF/resolve/main/Qwen3.5-4B-Q4_K_M.gguf
+              echo "$sum  $f.part" | sha256sum -c
+              mv "$f.part" "$f"
           volumeMounts:
             - { name: models, mountPath: /models }
       containers:
