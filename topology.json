@@ -406,6 +406,11 @@
       "to": "app:qwen-relief"
     },
     {
+      "from": "workload:qwen-relief/qwen-relief-modele",
+      "kind": "part-of",
+      "to": "app:qwen-relief"
+    },
+    {
       "from": "app:radar-chart",
       "kind": "part-of",
       "to": "cluster:k3s"
@@ -1303,6 +1308,16 @@
         "kind": "Deployment"
       },
       "source": "qwen-relief/deployment.yaml"
+    },
+    {
+      "id": "workload:qwen-relief/qwen-relief-modele",
+      "kind": "workload",
+      "label": "qwen-relief-modele",
+      "layer": "cluster",
+      "meta": {
+        "kind": "DaemonSet"
+      },
+      "source": "qwen-relief/modele.yaml"
     },
     {
       "id": "app:radar-chart",

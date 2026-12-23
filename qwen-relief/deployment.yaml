@@ -15,11 +15,11 @@
 # public hostname carry both models: the tunnel routes on the path and the
 # server answers under the same path, so nothing rewrites anything.
 #
-# The model file lives on the node (hostPath), as bge-m3's does. On stella it
-# was copied from bob's bench cache on 2026-12-22 (labo history.md), so nothing
-# is fetched there. On a node that has never held the file (vega, today) the
-# init container downloads it once from Hugging Face (3.0 GB), checked against
-# the same sum.
+# The model file lives on the node (hostPath), so the pod starts without the
+# NAS and without the internet. modele.yaml puts it there: a DaemonSet that
+# copies it from the NAS model share (nas:/modeles, the bench's archive) to
+# every node this pod may land on, so the file is always there BEFORE the pod
+# moves. The init container here only proves the file is the right one.
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -65,17 +65,11 @@ spec:
               set -euo pipefail
               f=/models/Qwen3.5-4B-Q4_K_M.gguf
               sum=217002fa8008ef4fc6d548353a3aebef055a96e6ff8e0e2c0953ef8254a89c14
-              if [ -f "$f" ] && echo "$sum  $f" | sha256sum -c --quiet; then
-                echo "model already here"; exit 0
-              fi
-              # A node that has never held the file fetches it once (3.0 GB),
-              # checked against the same sum (Ludo, 2026-12-22).
-              curl -fSL --retry 5 -C - -o "$f.part" \
-                https://huggingface.co/ggml-org/Qwen3.5-4B-GGUF/resolve/main/Qwen3.5-4B-Q4_K_M.gguf
-              echo "$sum  $f.part" | sha256sum -c
-              mv "$f.part" "$f"
+              # Nothing is fetched here: the DaemonSet in modele.yaml does it.
+              [ -f "$f" ] || { echo "no model file on this node yet: $f (see ds/qwen-relief-modele)"; exit 1; }
+              echo "$sum  $f" | sha256sum -c
           volumeMounts:
-            - { name: models, mountPath: /models }
+            - { name: models, mountPath: /models, readOnly: true }
       containers:
         - name: llama-server
           image: ghcr.io/ggml-org/llama.cpp:server-cuda12-b13119
