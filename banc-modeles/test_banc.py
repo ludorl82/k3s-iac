@@ -157,6 +157,53 @@ class Cache(unittest.TestCase):
         with self.assertRaises(RuntimeError):
             banc.archive(self.root, dest, {"ggml-org/Other"}, 15 / 1e9)
 
+    def test_archive_takes_only_the_measured_file_of_a_one_off(self):
+        for quant in ("Q4_K_M", "Q8_0"):
+            self.put(f"gguf/ggml-org/M/M-{quant}.gguf", 1)
+        dest = f"{self.root}/nas"
+        os.makedirs(dest)
+        self.assertEqual(banc.archive(self.root, dest, set(), 1, ["ggml-org/M:Q8_0"]), ["M-Q8_0.gguf"])
+
+    def test_the_nas_goes_before_hugging_face(self):
+        src = self.put("nas/gguf/o/r/M.gguf", 1)
+        dest = f"{self.root}/gguf/o/r/M.gguf"
+        with mock.patch.object(banc, "ARCHIVE", f"{self.root}/nas"), mock.patch.object(banc, "download") as hf:
+            banc.fetch("o/r", "M.gguf", 10, dest)
+            hf.assert_not_called()
+            self.assertEqual(os.path.getsize(dest), 10)
+            os.remove(dest)
+            banc.fetch("o/r", "M.gguf", 11, dest)              # changed upstream
+            self.assertEqual(hf.call_count, 1)
+            with mock.patch.object(banc.shutil, "copyfile", side_effect=OSError("stale file handle")):
+                banc.fetch("o/r", "M.gguf", 10, dest)
+            self.assertEqual(hf.call_count, 2)
+            os.remove(src)
+            banc.fetch("o/r", "M.gguf", 10, dest)
+            self.assertEqual(hf.call_count, 3)
+        self.assertFalse(os.path.exists(dest) or os.path.exists(dest + ".nas.part"))
+
+    def test_prefetch_mounts_the_nas_only_when_it_answers(self):
+        item = {"moteur": "llamacpp", "config": veille.CATALOG["configs"][0], "image": "i",
+                "modele": {"id": "m", "llamacpp": "o/r:Q8_0", "ollama": "m:1b"}}
+        def mounts(engine, up):
+            with mock.patch.object(veille, "nas_answers", return_value=up):
+                spec = veille.manifest("x", {**item, "moteur": engine}, "prefetch")["spec"]["template"]["spec"]
+            return [(m["name"], m.get("readOnly")) for m in spec["containers"][0]["volumeMounts"]
+                    if m["name"] == "archive"], [v for v in spec["volumes"] if v["name"] == "archive"]
+        self.assertEqual(mounts("llamacpp", False), ([], []))
+        self.assertEqual(mounts("ollama", True), ([], []))
+        mount, volume = mounts("llamacpp", True)
+        self.assertEqual(mount, [("archive", True)])
+        self.assertEqual(volume, [veille.nas_volume()])
+
+    def test_nas_down_is_a_failed_archive_and_no_pod(self):
+        with mock.patch.object(veille, "nas_answers", return_value=False), \
+                mock.patch.object(veille, "run_job") as pod, mock.patch.object(veille, "LAGS", []) as lags:
+            self.assertFalse(veille.cache_job("archive"))
+            self.assertFalse(veille.cache_job("archive"))
+            pod.assert_not_called()
+            self.assertEqual(len(lags), 1)
+
     def test_no_download_without_room(self):
         with mock.patch.multiple(banc, CACHE=self.root, MIN_FREE_GB=1e9), self.assertRaisesRegex(RuntimeError, "disque plein"):
             banc.check_room(0)

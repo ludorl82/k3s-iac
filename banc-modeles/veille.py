@@ -41,6 +41,7 @@ import json
 import os
 import re
 import signal
+import socket
 import ssl
 import subprocess
 import sys
@@ -274,6 +275,25 @@ def one_offs(measured):
     return todo, over
 
 
+def nas_answers():
+    """A pod whose NFS server is down never starts, and the night waits for
+    it: so ask first, and do without the NAS when it does not answer."""
+    arch = CACHE.get("archive")
+    if not arch:
+        return False
+    try:
+        socket.create_connection((arch["serveur"], 2049), timeout=5).close()
+        return True
+    except OSError as e:
+        log(f"NAS unreachable: {e}")
+        return False
+
+
+def nas_volume():
+    arch = CACHE["archive"]
+    return {"name": "archive", "nfs": {"server": arch["serveur"], "path": arch["chemin"]}}
+
+
 def cache_manifest(name, mode, measured=()):
     """A job over the files only: no GPU, no server. « archive » adds the NAS."""
     arch = CACHE.get("archive") or {}
@@ -281,12 +301,13 @@ def cache_manifest(name, mode, measured=()):
     keep = named_repos()
     if mode == "menage":
         keep = sorted({*keep, *(s.rsplit(":", 1)[0] for s in todo)})
-    params = {"garder": keep, "mesures": over, "jours": CACHE["jours_decouvertes"], "max_go": arch.get("max_go", 0)}
+    params = {"garder": keep, "mesures": over, "jours": CACHE["jours_decouvertes"], "max_go": arch.get("max_go", 0),
+              "ponctuels": sorted({*todo, *over})}
     volumes = [CACHE_VOLUME, {"name": "scripts", "configMap": {"name": "banc-scripts"}}]
     mounts = [{"name": "cache", "mountPath": "/cache", "readOnly": mode == "archive"},
               {"name": "scripts", "mountPath": "/banc", "readOnly": True}]
     if mode == "archive":
-        volumes.append({"name": "archive", "nfs": {"server": arch["serveur"], "path": arch["chemin"]}})
+        volumes.append(nas_volume())
         mounts.append({"name": "archive", "mountPath": "/archive"})
     env = {"BANC_MODE": mode, "BANC_MOTEUR": "llamacpp", "BANC_SOURCE": "", "BANC_PARAMS": json.dumps(params),
            "NVIDIA_VISIBLE_DEVICES": "void"}
@@ -306,14 +327,20 @@ def cache_manifest(name, mode, measured=()):
 
 def cache_job(mode, measured=()):
     """Cleanup or archive. A failure never costs the night its measurements,
-    but turns monitor 87 red: a cleanup that stops is a disk that fills."""
+    but turns monitor 87 red: a cleanup that stops is a disk that fills.
+    True when it worked."""
     try:
+        if mode == "archive" and not nas_answers():
+            raise RuntimeError("le NAS ne répond pas")
         r = run_job({"cle": mode, "mesures": list(measured)}, mode)
     except Exception as e:
         r = {"statut": "echec", "erreurs": [str(e)[:200]]}
     log(f"{mode}: {json.dumps(r, ensure_ascii=False)}")
     if r.get("statut") != "ok":
-        LAGS.append(f"{mode} des modèles en échec : {(r.get('erreurs') or ['?'])[-1]}")
+        lag = f"{mode} des modèles en échec : {(r.get('erreurs') or ['?'])[-1]}"
+        if lag not in LAGS:
+            LAGS.append(lag)
+    return r.get("statut") == "ok"
 
 
 def minutes_for(model):
@@ -357,6 +384,9 @@ def manifest(name, item, mode, file=None):
             "initContainers": [] if (mode == "prefetch" and engine == "llamacpp") else [server],
             "containers": [bench],
             "volumes": [CACHE_VOLUME, {"name": "scripts", "configMap": {"name": "banc-scripts"}}]}
+    if mode == "prefetch" and engine == "llamacpp" and nas_answers():
+        spec["volumes"].append(nas_volume())
+        bench["volumeMounts"].append({"name": "archive", "mountPath": "/archive", "readOnly": True})
     if gpu:
         spec["runtimeClassName"] = "nvidia-cdi"
     deadline = minutes_for(item["modele"]) * 60 if gpu else 3 * 3600
@@ -490,7 +520,10 @@ def main():
 
     # 0. Room for tonight's downloads. Only on nights that download: the
     # cache does not grow on the others.
-    cache_job("menage", state.get("mesures", {}))
+    # A measured one-off is deleted only once the NAS has it.
+    measured = state.get("mesures", {})
+    safe = not CACHE.get("archive") or cache_job("archive", measured)
+    cache_job("menage", measured if safe else {})
 
     # 1. Downloads, without a GPU, once per (engine, source).
     prefetched, ready = {}, []
@@ -552,7 +585,7 @@ def main():
         # monitor resumes on an Ollama that answers.
         MONITOR_MUTED[0] = not kuma_monitor(pause=False)
     if CACHE.get("archive"):
-        cache_job("archive")
+        cache_job("archive", state.get("mesures", {}))
     SUMMARY[0] = f"{len(ready)} mesures, {failures} en échec"
     if rejected:
         SUMMARY[0] += f", {len(rejected)} modèle(s) non pris en charge"
