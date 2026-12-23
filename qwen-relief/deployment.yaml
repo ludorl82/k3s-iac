@@ -15,11 +15,12 @@
 # public hostname carry both models: the tunnel routes on the path and the
 # server answers under the same path, so nothing rewrites anything.
 #
-# The model file lives on the node (hostPath), so the pod starts without the
-# NAS and without the internet. modele.yaml puts it there: a DaemonSet that
-# copies it from the NAS model share (nas:/modeles, the bench's archive) to
-# every node this pod may land on, so the file is always there BEFORE the pod
-# moves. The init container here only proves the file is the right one.
+# The model file is read straight from the NAS model share (nas:/modeles, the
+# archive of the model bench's GGUF files, in the bench's own layout; put
+# there on 2026-12-22 from bob's bench cache, labo history.md). No copy on
+# the nodes and nothing fetched from the internet (Ludo, 2026-12-22): any
+# eligible node can start the pod. The price: the pod cannot START while the
+# NAS is down; once loaded, the model is in the card's memory.
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -38,8 +39,7 @@ spec:
         app: qwen-relief
     spec:
       # Any GPU node but bob: this pod exists for the moments bob's cards are
-      # taken, and bob has no room for it anyway. No card is named; the
-      # preference only says where the model file already is.
+      # taken, and bob has no room for it anyway. No card is named.
       affinity:
         nodeAffinity:
           requiredDuringSchedulingIgnoredDuringExecution:
@@ -47,6 +47,7 @@ spec:
               - matchExpressions:
                   - { key: gpu, operator: In, values: [nvidia] }
                   - { key: kubernetes.io/hostname, operator: NotIn, values: [bob] }
+          # stella first: vega's card already carries bge-m3 and Frigate.
           preferredDuringSchedulingIgnoredDuringExecution:
             - weight: 100
               preference:
@@ -55,27 +56,12 @@ spec:
       # nvidia-cdi: the only variant that mounts the driver on NixOS (frigate/runtimeclass.yaml).
       runtimeClassName: nvidia-cdi
       automountServiceAccountToken: false
-      initContainers:
-        - name: modele
-          image: ghcr.io/ggml-org/llama.cpp:server-cuda12-b13119
-          command:
-            - bash
-            - -c
-            - |
-              set -euo pipefail
-              f=/models/Qwen3.5-4B-Q4_K_M.gguf
-              sum=217002fa8008ef4fc6d548353a3aebef055a96e6ff8e0e2c0953ef8254a89c14
-              # Nothing is fetched here: the DaemonSet in modele.yaml does it.
-              [ -f "$f" ] || { echo "no model file on this node yet: $f (see ds/qwen-relief-modele)"; exit 1; }
-              echo "$sum  $f" | sha256sum -c
-          volumeMounts:
-            - { name: models, mountPath: /models, readOnly: true }
       containers:
         - name: llama-server
           image: ghcr.io/ggml-org/llama.cpp:server-cuda12-b13119
           args:
             - -m
-            - /models/Qwen3.5-4B-Q4_K_M.gguf
+            - /models/gguf/ggml-org/Qwen3.5-4B-GGUF/Qwen3.5-4B-Q4_K_M.gguf
             - --alias
             - qwen-relief
             - -ngl
@@ -102,9 +88,13 @@ spec:
           readinessProbe:
             httpGet: { path: /relief/health, port: http }
             periodSeconds: 10
+          # 3 GB read from the NAS before the server answers: up to ten minutes.
+          startupProbe:
+            httpGet: { path: /relief/health, port: http }
+            periodSeconds: 10
+            failureThreshold: 60
           livenessProbe:
             httpGet: { path: /relief/health, port: http }
-            initialDelaySeconds: 120
             periodSeconds: 30
           resources:
             requests: { cpu: 100m, memory: 1Gi }
@@ -113,9 +103,10 @@ spec:
             - { name: models, mountPath: /models, readOnly: true }
       volumes:
         - name: models
-          hostPath:
-            path: /var/lib/qwen-relief
-            type: DirectoryOrCreate
+          nfs:
+            server: nas
+            path: /modeles
+            readOnly: true
 ---
 apiVersion: v1
 kind: Service
