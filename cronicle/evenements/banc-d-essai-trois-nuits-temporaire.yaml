@@ -1,0 +1,53 @@
+# Cronicle event. THE SOURCE IS HERE: a change made in Cronicle's UI
+# without going through this file is drift, reported every day by
+# « Cronicle Drift Check » (cronicle/cronicle-iac.py). See cronicle/README.md.
+id: emxbancnuit3
+title: "Banc d'essai : trois nuits (temporaire)"
+category: Maintenance
+enabled: 1
+timing:
+  hours:
+  - 1
+  - 4
+  - 22
+  minutes:
+  - 0
+  days:
+  - 23
+  - 24
+  - 25
+  - 26
+  months:
+  - 12
+  years:
+  - 2026
+timezone: "America/Toronto"
+target: main
+plugin: shellplug
+timeout: 12000
+catch_up: 0
+max_children: 1
+notes: |-
+  TEMPORAIRE, nuits du 23 au 26 décembre 2026 (demande de Ludo) : trois passes du banc par nuit (22 h, 1 h, 4 h) au lieu d'une à minuit.
+  Même script que « Banc d'essai des modèles », dont l'horaire saute les 24, 25 et 26. Limites du banc inchangées (8 mesures, 80 min de pause de qwen4 par passe).
+  Les jobs qui se servent de qwen4 ou des cartes de bob sautent ces trois nuits par leur horaire (« days ») : J, I, mots d'éveil (soirs des 23, 24, 25), G, A, B, file qwen4 (matins des 24, 25, 26). Ils reprennent seuls.
+  Après le 26 décembre à midi, ce job ne lance plus rien. Ménage ensuite : retirer cet événement et les « days » des huit autres, sinon ils sauteraient aussi ces dates chaque mois.
+params:
+  script: |-
+    #!/bin/sh
+    # Temporary: nothing after 2026-12-26 12:00 (the evening of the 26th is a normal night).
+    [ "$(date +%s)" -ge 1798304400 ] && { echo "three nights over, nothing started"; exit 0; }
+    set -e
+    JOB=banc-$(date +%s)
+    kubectl create job "$JOB" --from=cronjob/banc-veille -n banc-modeles
+    for i in $(seq 1 1170); do
+      STATUS=$(kubectl get job "$JOB" -n banc-modeles -o jsonpath='{.status.succeeded}{.status.failed}')
+      [ -n "$STATUS" ] && break
+      sleep 10
+    done
+    kubectl logs job/"$JOB" -n banc-modeles || true
+    SUCCEEDED=$(kubectl get job "$JOB" -n banc-modeles -o jsonpath='{.status.succeeded}')
+    kubectl delete job "$JOB" -n banc-modeles --ignore-not-found
+    [ "$SUCCEEDED" = "1" ]
+  annotate: 1
+  json: 0
