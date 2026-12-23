@@ -13,7 +13,7 @@ timing:
 timezone: "America/Toronto"
 target: main
 plugin: shellplug
-timeout: 3600
+timeout: 12000
 catch_up: 0
 max_children: 1
 notes: |-
@@ -29,6 +29,8 @@ notes: |-
   Rouge = une mesure en « echec » ou un problème du banc ; « ne_rentre_pas » / « trop_gros » sont des résultats.
   Alerte : Kuma 87 « banc-modeles » (push, 26 h) ; un battement par nuit, même sans rien de neuf.
   Résultats : s3://banc-modeles-telepitpit-com (index.json, resultats/, etat.json).
+  Limite de 3 h 20 : au-dessus du Job (3 h) et de la boucle du script (3 h 15). À 1 h, une passe avec
+  téléchargements s'affichait en échec alors que le banc finissait (2026-12-22).
   Manifestes : k3s-iac banc-modeles/ (README) ; bob : nixos-iac hosts/bob (banc-ctl). Créé le 2026-10-29.
 params:
   script: |-
