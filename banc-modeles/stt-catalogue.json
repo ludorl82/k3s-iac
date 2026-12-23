@@ -12,11 +12,18 @@
       "par_locuteur": 10
     }
   },
+  "cache": {
+    "_doc": "The node's cache (/var/lib/banc-voix) and its NAS copy (voix_cache.py). A catalogue model and its clips are copied to the NAS after a good run and taken from there first. On the node, what has a NAS copy goes after jours_si_archive days without use; the rest (a model the watch found, libraries) after jours_sinon. The NAS copy never passes archive_max_go.",
+    "jours_si_archive": 7,
+    "jours_sinon": 30,
+    "archive_max_go": 150
+  },
   "veille": {
     "_doc": "What the night watch (veille_voix.py) does on its own: on which node, how many measurements a night, and what it looks for on Hugging Face.",
     "noeud": "vega",
     "jeu": "cv-qc-v1",
     "par_nuit": 2,
+    "menage_jours": 7,
     "decouverte": {
       "auteurs": ["CohereLabs", "openai", "nvidia", "mistralai", "Qwen", "ibm-granite", "microsoft", "kyutai", "google"],
       "langues": ["fr", "multilingual"],

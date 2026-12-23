@@ -27,6 +27,7 @@ configMapGenerator:
       - test-outils-mcp.json
       # The two speech benches, and their side of the night watch.
       - veille_voix.py
+      - voix_cache.py
       - voix-job.json
       - stt.py
       - stt-catalogue.json

@@ -31,6 +31,7 @@ import urllib.request
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
+import voix_cache  # noqa: E402
 from stt import UNITS, number  # noqa: E402  (standard library only)
 CACHE = os.environ.get("TTS_CACHE", "/cache")
 START = time.time()
@@ -40,9 +41,15 @@ def log(msg):
     print(f"[tts {time.time() - START:7.1f}s] {msg}", flush=True)
 
 
+FETCHED = []     # the repositories this run took files from
+
+
 def fetch(repo, revision, path):
     """One file of a Hugging Face repository, kept in the node's cache."""
     local = f"{CACHE}/fichiers/{repo}/{revision}/{path}"
+    if repo not in FETCHED:
+        FETCHED.append(repo)
+        voix_cache.restore(f"fichiers/{repo}")
     if not os.path.exists(local):
         os.makedirs(os.path.dirname(local), exist_ok=True)
         log(f"downloading {repo}/{path}")
@@ -164,6 +171,8 @@ def main():
         subprocess.run([sys.executable, "-m", "pip", "install", "--quiet", "--no-cache-dir", "--root-user-action=ignore",
                         "-c", "/tmp/constraints.txt", "--target", deps, *model["deps"]], check=True)
         open(deps + "/ok", "w").close()
+    voix_cache.touch(os.path.relpath(deps, CACHE))
+    voix_cache.touch(f"modeles/{model['id']}")
     sys.path.insert(0, deps)
     os.environ.setdefault("HF_HOME", f"{CACHE}/hf")
     import soundfile
@@ -201,6 +210,14 @@ def main():
         import traceback
         traceback.print_exc()
         return result(**base, statut="echec", erreur=f"{type(e).__name__}: {e}"[:300])
+    with open(os.path.join(HERE, "stt-catalogue.json")) as f:
+        rules = json.load(f)["cache"]
+    try:
+        for repo in FETCHED:
+            voix_cache.touch(f"fichiers/{repo}")
+            voix_cache.keep(f"fichiers/{repo}", rules["archive_max_go"])
+    except OSError as e:
+        log(f"archive failed: {e}")
     result(**base, statut="ok", phrases=len(times), parole_s=round(sum(lengths), 1), chargement_s=round(load_s, 1),
            delai_median_s=round(statistics.median(times), 2), delai_max_s=round(max(times), 2),
            temps_reel=round(sum(lengths) / sum(times), 2), hz=rate,

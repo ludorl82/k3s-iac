@@ -259,6 +259,16 @@ clips one at a time, the way a voice assistant does.
           -e 's/@JEU@/cv-qc-v1/' -e 's/@NOEUD@/vega/' -e 's/@CARTES@/all/' \
           -e "s/@ID@/$(date +%d%H%M%S)/" banc-modeles/voix-job.json | kubectl create -f -
 
+- By hand with the NAS mounted (so: only while the NAS is up), the very Job
+  the watch creates: `python3 banc-modeles/veille_voix.py stt <model> | kubectl create -f -`
+  (`tts <model>` for the synthesis bench).
+- `voix_cache.py`: the models and the clips go to the NAS after a good run
+  (`/modeles/voix`, next to the chat models' archive) and are taken from
+  there first; Hugging Face is only the fallback. The node's cache
+  (`/var/lib/banc-voix`) cleans itself at every run: what the NAS holds goes
+  after 7 days without use, the rest (a model the watch found, libraries)
+  after 30. On a week without any measurement, the watch starts a run for
+  the cleanup alone. Rules: `cache` in `stt-catalogue.json`.
 - `veille_voix.py`: the night watch does it on its own. Before the chat
   models, `veille.py` measures what the speech catalogue holds and has not
   been measured yet, then what is new on Hugging Face: recent
