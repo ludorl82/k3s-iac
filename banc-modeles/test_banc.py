@@ -327,6 +327,23 @@ class Contexts(unittest.TestCase):
         self.assertIsNone(veille.smaller_did_not_fit(self.item(8192), state))
         self.assertIsNone(veille.smaller_did_not_fit(self.item(131072, "3x3060"), state))
 
+    def test_what_did_not_fit_is_tried_once_in_the_smaller_precision(self):
+        def left(state):
+            return [(i["contexte"], i["kv"]) for i in veille.context_plan("b1", state)
+                    if i["modele"]["id"] == "qwen3-8b" and i["config"]["id"] == "1x3060"]
+        state = {}
+        for size, status in ((8192, "ok"), (32768, "ne_rentre_pas"), (131072, "contexte_trop_grand")):
+            veille.record(state, [], self.item(size), {"statut": status})
+        self.assertEqual(left(state), [(32768, "q8_0")])
+        with mock.patch.dict(veille.CONTEXTS, kv_repli=None):
+            self.assertEqual(left(state), [])
+        again = next(i for i in veille.context_plan("b1", state) if i["kv"] == "q8_0")
+        args = veille.manifest("x", again, "mesure", "f")["spec"]["template"]["spec"]["initContainers"][0]["args"]
+        self.assertIn("-ctk q8_0 -ctv q8_0", " ".join(args))
+        veille.record(state, [], again, {"statut": "ne_rentre_pas"})
+        self.assertEqual(left(state), [])
+        self.assertEqual(state["contextes"]["qwen3-8b|1x3060|32768|f16"]["statut"], "ne_rentre_pas")
+
     def test_server_arguments(self):
         spec = veille.manifest("x", self.item(), "mesure", "f")["spec"]["template"]["spec"]
         args = " ".join(spec["initContainers"][0]["args"])
@@ -352,6 +369,9 @@ class Contexts(unittest.TestCase):
             veille.ntfy_summary([{**self.ROW, "contexte": 131072, "statut": "ne_rentre_pas"}, self.ROW])
         self.assertEqual(sent.call_args.args[1],
                          "qwen3-8b, contexte plein (llama.cpp b1) : 1 carte 32k 41,5 j/s ; 1 carte 128k : n'entre pas")
+        with mock.patch.object(veille, "notify") as sent:
+            veille.ntfy_summary([{**self.ROW, "cache_kv": "q8_0"}])
+        self.assertIn("1 carte 32k (cache 8 bits) 41,5 j/s", sent.call_args.args[1])
 
     def fill(self, size, counted, prompt=None):
         """filled_performance() against a server of `counted` tokens a paragraph."""

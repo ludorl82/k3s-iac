@@ -241,8 +241,10 @@ def make_plan(state):
 
 def context_plan(version, state):
     """The context sizes still to measure, smallest first for each model and
-    set of cards. After everything else: they wait for a night with room."""
-    plan, done, kv = [], state.get("contextes", {}), CONTEXTS["kv"]
+    set of cards. After everything else: they wait for a night with room.
+    A size that did not fit is tried once more with « kv_repli », a smaller
+    cache: speed there cannot be computed from the other precision."""
+    plan, done, fallback = [], state.get("contextes", {}), CONTEXTS.get("kv_repli")
     for model in CATALOG["modeles"]:
         if not version or not model.get("reference") or "llamacpp" not in model:
             continue
@@ -250,6 +252,10 @@ def context_plan(version, state):
             if config["id"] not in model.get("configs", [c["id"] for c in CATALOG["configs"] if not c.get("sur_demande")]):
                 continue
             for size in sorted(CONTEXTS["tailles"]):
+                kv = CONTEXTS["kv"]
+                seen = done.get(context_key(model["id"], config["id"], size, kv))
+                if seen and seen["statut"] == "ne_rentre_pas" and fallback:
+                    kv = fallback
                 if context_key(model["id"], config["id"], size, kv) not in done:
                     plan.append({"cle": f"contexte|{version}|{model['id']}|{config['id']}|{size}-{kv}",
                                  "moteur": "llamacpp", "version": version, "modele": model, "config": config,
@@ -881,6 +887,8 @@ def ntfy_summary(night):
             cards = CARD_LABELS.get(r["config"], r["config"])
             if r.get("contexte"):
                 cards += f" {r['contexte'] // 1024}k"
+                if r.get("cache_kv") == "q8_0":
+                    cards += " (cache 8 bits)"
             if r.get("statut") == "ok":
                 q = r.get("qualite") or {}
                 parts.append(f"{cards} {str(r.get('decode_jps')).replace('.', ',')} j/s" + "".join(
