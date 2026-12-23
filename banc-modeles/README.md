@@ -84,8 +84,13 @@ instead of filling the system disk. Settings: `cache` in `catalogue.json`.
   once, on the smallest set of cards that holds them, then their file is
   deleted the next night that measures. Together they weigh about 370 GB.
 - **Floor**: no download that would leave less than 100 GB free.
-- **Archive**, after the measurements: the named GGUF files are copied to the
-  NAS, once, up to `max_go`. Off while `archive` is null.
+- **Archive**, before the cleanup and after the measurements: the named GGUF
+  files and the one-off ones are copied to the NAS, once, up to `max_go`. A
+  one-off leaves bob only if the archive worked. Off while `archive` is null.
+- **Download order** for a GGUF: bob's cache, the NAS, Hugging Face. The file
+  list and sizes always come from Hugging Face, and a NAS copy of another size
+  is ignored. When the NAS does not answer, the bench does without it. Ollama
+  pulls from its own library, never from the NAS.
 
 A failed cleanup or archive, or a full disk, turns monitor 87 red; the
 measurements go on.

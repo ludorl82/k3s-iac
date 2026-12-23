@@ -33,6 +33,7 @@ ENGINE = os.environ["BANC_MOTEUR"]            # ollama | llamacpp
 SOURCE = os.environ["BANC_SOURCE"]            # qwen3:8b | unsloth/X-GGUF:Q4_K_M | X-GGUF:Q4_K_M|Q8_0
 URL = os.environ.get("BANC_URL", "")
 CACHE = "/cache"
+ARCHIVE = "/archive"       # the NAS copy; mounted only when the NAS answers
 PARAMS = json.loads(os.environ.get("BANC_PARAMS", "{}"))
 CONTEXT = int(PARAMS.get("contexte", 8192))
 REPETITIONS = int(PARAMS.get("repetitions", 3))
@@ -111,6 +112,39 @@ def download(repo, path, size, dest):
     os.replace(partial, dest)
 
 
+def from_archive(repo, path, size, dest):
+    """Copies a file from the NAS. False = not there, not whole, or the NAS
+    failed on the way: Hugging Face is next."""
+    src = f"{ARCHIVE}/gguf/{repo}/{path}"
+    partial = dest + ".nas.part"       # never the file a download resumes
+    try:
+        if os.path.getsize(src) != size:
+            log(f"NAS copy of {path} has another size, ignored")
+            return False
+        os.makedirs(os.path.dirname(dest), exist_ok=True)
+        t = time.time()
+        shutil.copyfile(src, partial)
+        if os.path.getsize(partial) != size:
+            raise OSError("copie incomplète")
+        os.replace(partial, dest)
+        log(f"copied {path} from the NAS ({size / 1e9:.1f} GB, {size / 1e6 / max(time.time() - t, .001):.0f} MB/s)")
+        return True
+    except FileNotFoundError:
+        return False
+    except OSError as e:
+        log(f"NAS copy of {path} failed: {e}")
+        if os.path.exists(partial):
+            os.remove(partial)
+        return False
+
+
+def fetch(repo, path, size, dest):
+    """bob's cache, then the NAS, then Hugging Face."""
+    cached = os.path.exists(dest) and os.path.getsize(dest) == size
+    if cached or not from_archive(repo, path, size, dest):
+        download(repo, path, size, dest)
+
+
 def check_room(to_download):
     """Refuses a download that would leave less than MIN_FREE_GB: a full disk
     on bob costs far more than a night without a measurement."""
@@ -137,7 +171,7 @@ def prefetch():
         if missing:
             check_room(missing)
         for f in files:
-            download(repo, f["path"], f["size"], f"{CACHE}/gguf/{repo}/{f['path']}")
+            fetch(repo, f["path"], f["size"], f"{CACHE}/gguf/{repo}/{f['path']}")
         return result(statut="ok", quant=quant, taille_go=round(size / 1e9, 1),
                       fichier=f"gguf/{repo}/{files[0]['path']}")
     wait_for_server(600)
@@ -192,13 +226,18 @@ def cleanup(root, keep, days, now=None):
     return gone, round(freed / 1e9, 1)
 
 
+def of_quant(quant):
+    """Matches the files of one quantization, split or not."""
+    return re.compile(rf"[-_.]{re.escape(quant)}(-\d{{5}}-of-\d{{5}})?\.gguf$", re.I)
+
+
 def drop_measured(root, one_offs):
     """Deletes the files of the one-off models already measured (« repo:quant »).
     Only that quantization: the repo may also hold a model the bench keeps."""
     gone, freed = [], 0
     for source in one_offs:
         repo, quant = source.rsplit(":", 1)
-        pattern = re.compile(rf"[-_.]{re.escape(quant)}(-\d{{5}}-of-\d{{5}})?\.gguf$", re.I)
+        pattern = of_quant(quant)
         for d, _, names in os.walk(f"{root}/gguf/{repo}"):
             for name in sorted(names):
                 path = os.path.join(d, name)
@@ -212,13 +251,18 @@ def drop_measured(root, one_offs):
     return gone, round(freed / 1e9, 1)
 
 
-def archive(root, dest, keep, max_gb):
-    """Copies the catalogue's GGUF files to the NAS, once each. Never deletes
-    there; stops at max_gb, the volume is shared with Frigate."""
+def archive(root, dest, keep, max_gb, one_offs=()):
+    """Copies the catalogue's GGUF files to the NAS, once each: all of a named
+    repo, only the measured quantization of a one-off (« repo:quant »). Never
+    deletes there; stops at max_gb, the volume is shared with Frigate."""
     used, copied = tree_size(dest), []
-    for repo in sorted(keep):
+    wanted = [(repo, None) for repo in sorted(keep)]
+    wanted += [(s.rsplit(":", 1)[0], of_quant(s.rsplit(":", 1)[1])) for s in sorted(one_offs)]
+    for repo, pattern in wanted:
         for d, _, names in os.walk(f"{root}/gguf/{repo}"):
             for name in sorted(names):
+                if pattern and not pattern.search(name):
+                    continue
                 src = os.path.join(d, name)
                 out = os.path.join(dest, os.path.relpath(src, root))
                 size = os.path.getsize(src)
@@ -244,7 +288,8 @@ def cache_mode(mode):
         files, more = drop_measured(CACHE, PARAMS.get("mesures", []))
         return result(statut="ok", supprimes=gone + files, libere_go=round(freed + more, 1),
                       libre_go=round(shutil.disk_usage(CACHE).free / 1e9))
-    return result(statut="ok", archives=archive(CACHE, "/archive", keep, float(PARAMS["max_go"])))
+    return result(statut="ok", archives=archive(CACHE, ARCHIVE, keep, float(PARAMS["max_go"]),
+                                                PARAMS.get("ponctuels", [])))
 
 
 # --------------------------------------------------------------------------
