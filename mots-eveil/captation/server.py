@@ -31,7 +31,9 @@ stay there until Ludo deletes them (his decision of 2026-11-02, private use).
 
 A second page, /phrases, has nothing to do with the wake words: the same
 people read (or say in their own words) the sentences of phrases.json, to
-compare speech-to-text engines on their voices. Its takes live apart, so the
+compare speech-to-text engines on their voices. A second set, voix.json, is for
+the administrator alone: sentences read in character, kept at the microphone's
+rate, to build a synthetic voice from his own. Their takes live apart, so the
 wake-word trainer never picks them up:
   phrases/<jeu>/<locuteur>/<condition>/<id>.wav|.json   what was asked, what was said
 
@@ -259,9 +261,13 @@ def suggest_negatives(phrase):
 # --- The sound -----------------------------------------------------------------------
 
 
-def read_wav(body):
-    """(int16 samples as bytes, duration s) if it is 16 kHz mono 16-bit PCM
-    WAV; otherwise ValueError with the reason, which the page displays."""
+NATIVE_RATES = (44100, 48000)   # what a browser's microphone gives
+
+
+def read_wav(body, rates=(RATE,)):
+    """(int16 samples as bytes, duration s) if it is mono 16-bit PCM WAV at
+    one of `rates` (16 kHz unless told otherwise); otherwise ValueError with
+    the reason, which the page displays."""
     if len(body) < 44 or body[:4] != b"RIFF" or body[8:12] != b"WAVE":
         raise ValueError("pas un fichier WAV")
     pos, fmt, data = 12, None, None
@@ -276,9 +282,10 @@ def read_wav(body):
     if not fmt or data is None:
         raise ValueError("WAV incomplet")
     encoding, channels, rate, _, _, bits = fmt
-    if (encoding, channels, rate, bits) != (1, 1, RATE, 16):
-        raise ValueError(f"format {encoding}/{channels} canal/{rate} Hz/{bits} bits, attendu PCM mono 16 kHz 16 bits")
-    return data, len(data) / 2 / RATE
+    if (encoding, channels, bits) != (1, 1, 16) or rate not in rates:
+        wanted = " ou ".join(f"{r / 1000:g} kHz" for r in rates)
+        raise ValueError(f"format {encoding}/{channels} canal/{rate} Hz/{bits} bits, attendu PCM mono {wanted} 16 bits")
+    return data, len(data) / 2 / rate
 
 
 def levels(pcm):
@@ -472,17 +479,35 @@ def list_wakes():
 # --- The sentences for speech-to-text ------------------------------------------------
 
 
-def sentence_set():
-    return read_json(STATIC_DIR / "phrases.json", {})
+SET_FILES = ("phrases.json", "voix.json")
 
 
-def phrases_dir(speaker):
-    return DATA_DIR / "phrases" / sentence_set()["jeu"] / speaker
+def sentence_sets(me):
+    """The sets this person may record, by id. A set marked « admin » builds a
+    synthetic voice: only the administrator's own voice goes there."""
+    sets = (read_json(STATIC_DIR / f, {}) for f in SET_FILES)
+    return {d["jeu"]: d for d in sets if d.get("jeu") and (me["admin"] or not d.get("admin"))}
 
 
-def list_phrases(speaker):
+def sentence_set(me, name):
+    sets = sentence_sets(me)
+    d = sets.get(name or next(iter(sets), ""))
+    if not d:
+        raise ValueError("jeu inconnu")
+    return d
+
+
+def set_rates(d):
+    return NATIVE_RATES if d.get("frequence") == "native" else (RATE,)
+
+
+def phrases_dir(speaker, name):
+    return DATA_DIR / "phrases" / name / speaker
+
+
+def list_phrases(speaker, name):
     out = []
-    for j in sorted(phrases_dir(speaker).glob("*/*.json"), key=lambda x: x.name, reverse=True):
+    for j in sorted(phrases_dir(speaker, name).glob("*/*.json"), key=lambda x: x.name, reverse=True):
         m = read_json(j, {})
         if j.with_suffix(".wav").exists():
             m["chemin"] = str(j.with_suffix(".wav").relative_to(DATA_DIR))
@@ -592,9 +617,17 @@ class Handler(BaseHTTPRequestHandler):
                 "dernier": read_json(DATA_DIR / "mots" / word / "dernier.json"),
             })
         if url.path == "/api/phrases":
-            d = sentence_set()
-            return self.send(200, {"moi": me, "conditions": d["conditions"], "phrases": d["phrases"],
-                                   "prises": list_phrases(me["locuteur"])})
+            try:
+                d = sentence_set(me, q.get("jeu"))
+            except ValueError as e:
+                return self.error(404, str(e))
+            return self.send(200, {
+                "moi": me, "jeux": [{"id": k, "titre": v.get("titre", k)} for k, v in sentence_sets(me).items()],
+                "jeu": d["jeu"], "titre": d.get("titre", d["jeu"]), "question": d.get("question", ""),
+                "consigne": d.get("consigne", ""), "note": d.get("note", ""),
+                "natif": d.get("frequence") == "native",
+                "conditions": d["conditions"], "phrases": d["phrases"],
+                "prises": list_phrases(me["locuteur"], d["jeu"])})
         if url.path == "/api/suggestions":
             return self.send(200, {"negatifs_proches": suggest_negatives(q.get("phrase", ""))})
         if url.path == "/api/reveils":
@@ -693,7 +726,7 @@ class Handler(BaseHTTPRequestHandler):
         self.send(201, meta)
 
     def receive_phrase(self, me, q):
-        d = sentence_set()
+        d = sentence_set(me, q.get("jeu"))
         texts = {p["id"]: p["texte"] for p in d["phrases"]} | {FREE: ""}
         condition, phrase = q.get("condition", ""), q.get("phrase", "")
         if condition not in {c["id"] for c in d["conditions"]}:
@@ -701,16 +734,17 @@ class Handler(BaseHTTPRequestHandler):
         if phrase not in texts:
             raise ValueError("phrase inconnue")
         text = said(q.get("dit") or texts[phrase])
-        pcm, duration = read_wav(self.body())
+        pcm, duration = read_wav(self.body(), set_rates(d))
         low, high = PHRASE_LIMITS_S
         if not low <= duration <= high:
             raise ValueError(f"durée {duration:.1f} s hors de {low}–{high} s")
         ident = new_id()
         meta = {"id": ident, "jeu": d["jeu"], "phrase": phrase, "texte": texts[phrase], "dit": text,
-                "condition": condition, "duree": round(duration, 2), "niveaux": levels(pcm),
+                "condition": condition, "duree": round(duration, 2),
+                "frequence": round(len(pcm) / 2 / duration), "niveaux": levels(pcm),
                 "appareil": (self.headers.get("User-Agent") or "")[:200],
                 "quand": time.strftime("%Y-%m-%dT%H:%M:%S%z")}
-        folder = phrases_dir(me["locuteur"]) / condition
+        folder = phrases_dir(me["locuteur"], d["jeu"]) / condition
         folder.mkdir(parents=True, exist_ok=True)
         (folder / f"{ident}.wav").write_bytes(self.raw_wav)
         write_json(folder / f"{ident}.json", meta)
@@ -730,11 +764,11 @@ class Handler(BaseHTTPRequestHandler):
         d = json.loads(self.body(4096) or b"{}")
         if d.get("confirmation") != "EFFACER":
             raise ValueError("confirmation manquante")
-        n = 0
-        for root in (DATA_DIR / "phrases").glob(f"*/{me['locuteur']}"):
-            n += sum(1 for _ in root.rglob("*.wav"))
+        root = phrases_dir(me["locuteur"], sentence_set(me, str(d.get("jeu", "")))["jeu"])
+        n = sum(1 for _ in root.rglob("*.wav")) if root.exists() else 0
+        if root.exists():
             shutil.rmtree(root)
-        log.info("every sentence deleted for %s: %d takes", me["locuteur"], n)
+        log.info("set %s deleted for %s: %d takes", root.parent.name, me["locuteur"], n)
         self.send(200, {"efface": n})
 
     def drop_wake(self, q):
