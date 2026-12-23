@@ -48,6 +48,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 import zipfile
+from collections import deque
 from pathlib import Path
 
 import numpy as np
@@ -699,6 +700,12 @@ class Listener:
 
         self.Features = MicroWakeWordFeatures
         self.model = MicroWakeWord.from_config(Path(model_json))
+        # pymicro-wakeword returns the average of the last sliding_window_size
+        # outputs. window_sums() applies the window itself, so keep only the
+        # last output here: smoothing twice hides the short spikes that do
+        # trigger the device.
+        self.model.sliding_window_size = 1
+        self.model._probabilities = deque(maxlen=1)
 
     def output_bytes(self, audio):
         pcm = (np.clip(audio, -1, 1) * 32767).astype(np.int16).tobytes()
