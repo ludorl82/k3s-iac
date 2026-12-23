@@ -88,6 +88,10 @@ filled the same. No suites, no demonstration.
   llama.cpp's default, so what the 8k runs always used. `q8_0` takes about
   half the memory; changing the value measures every size again, next to the
   first ones.
+- `kv_repli`: a size that did not fit is tried once more in that precision, on
+  a later night. The public row says which one it is (`cache_kv`). Only the
+  memory of the other precision can be computed (q8_0 takes 34 bytes where f16
+  takes 64), never its speed.
 - Status `contexte_trop_grand`: the model was made for less (Hugging Face reads
   it in the GGUF header). Known at download time, no GPU used. A size that does
   not fit rules out the larger ones on the same cards.
