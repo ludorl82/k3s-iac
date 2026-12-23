@@ -29,6 +29,12 @@ stay there until Ludo deletes them (his decision of 2026-11-02, private use).
   ambiance/<locuteur>/<jour>/<id>.wav|.json  table, TV: serves every word
   modeles/<mot>/actuel/<mot>.json + .tflite  the model that gives the verdict
 
+A second page, /phrases, has nothing to do with the wake words: the same
+people read (or say in their own words) the sentences of phrases.json, to
+compare speech-to-text engines on their voices. Its takes live apart, so the
+wake-word trainer never picks them up:
+  phrases/<jeu>/<locuteur>/<condition>/<id>.wav|.json   what was asked, what was said
+
 Python with no dependency except pymicro-wakeword (the engine of the Voice PE
 and of aria), installed at startup into /deps; if it is missing, the page
 works and simply says it has no verdict.
@@ -77,6 +83,8 @@ LISTEN = os.environ.get("EVEIL_ECOUTE", "0.0.0.0")
 
 RATE = 16000
 LIMITS_S = {"positif": (0.5, 5.0), "negatif": (0.5, 7.0), "ambiance": (5.0, 35.0)}
+PHRASE_LIMITS_S = (0.5, 20.0)
+FREE = "libre"   # phrase id of a command said without a script
 # A device's wake-ups (aria, 2026-11-04, agreed by Ludo): 2.5 s of sound
 # BEFORE each wake-up, nothing after (the request to Bob is not kept),
 # dropped off by the device itself on eveil-depot.tptpt.in with a token
@@ -410,6 +418,8 @@ def owned_take(path, speaker):
         return None
     if len(parts) == 5 and parts[0] == "prises" and parts[2] == speaker:
         return p
+    if len(parts) == 5 and parts[0] == "phrases" and parts[2] == speaker:
+        return p
     if len(parts) == 4 and parts[0] == "ambiance" and parts[1] == speaker:
         return p
     return None
@@ -459,11 +469,41 @@ def list_wakes():
     return out
 
 
+# --- The sentences for speech-to-text ------------------------------------------------
+
+
+def sentence_set():
+    return read_json(STATIC_DIR / "phrases.json", {})
+
+
+def phrases_dir(speaker):
+    return DATA_DIR / "phrases" / sentence_set()["jeu"] / speaker
+
+
+def list_phrases(speaker):
+    out = []
+    for j in sorted(phrases_dir(speaker).glob("*/*.json"), key=lambda x: x.name, reverse=True):
+        m = read_json(j, {})
+        if j.with_suffix(".wav").exists():
+            m["chemin"] = str(j.with_suffix(".wav").relative_to(DATA_DIR))
+            out.append(m)
+    return out
+
+
+def said(text):
+    """What the person really said: the reference the engines are scored on."""
+    text = " ".join(str(text or "").split())[:300]
+    if not text:
+        raise ValueError("écrivez ce qui a été dit")
+    return text
+
+
 # --- HTTP ----------------------------------------------------------------------------
 
 CONTENT_TYPES = {".html": "text/html; charset=utf-8", ".js": "text/javascript; charset=utf-8",
                  ".css": "text/css; charset=utf-8"}
-STATIC_FILES = {"/": "page.html", "/app.js": "app.js", "/capteur.js": "capteur.js"}
+STATIC_FILES = {"/": "page.html", "/app.js": "app.js", "/capteur.js": "capteur.js", "/commun.js": "commun.js",
+                "/phrases": "phrases.html", "/phrases.js": "phrases.js"}
 CSP = ("default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; "
        "media-src 'self' blob:; img-src 'self' data:; connect-src 'self'; "
        "frame-ancestors 'none'; base-uri 'none'; form-action 'none'")
@@ -551,6 +591,10 @@ class Handler(BaseHTTPRequestHandler):
                 "demande": read_json(DATA_DIR / "mots" / word / "demande.json"),
                 "dernier": read_json(DATA_DIR / "mots" / word / "dernier.json"),
             })
+        if url.path == "/api/phrases":
+            d = sentence_set()
+            return self.send(200, {"moi": me, "conditions": d["conditions"], "phrases": d["phrases"],
+                                   "prises": list_phrases(me["locuteur"])})
         if url.path == "/api/suggestions":
             return self.send(200, {"negatifs_proches": suggest_negatives(q.get("phrase", ""))})
         if url.path == "/api/reveils":
@@ -589,6 +633,12 @@ class Handler(BaseHTTPRequestHandler):
         try:
             if url.path == "/api/prises":
                 return self.receive(me, q)
+            if url.path == "/api/phrases":
+                return self.receive_phrase(me, q)
+            if url.path == "/api/phrases/corriger":
+                return self.correct_phrase(me)
+            if url.path == "/api/phrases/effacer":
+                return self.delete_phrases(me)
             if url.path == "/api/mots":
                 return self.create_word(me)
             if url.path == "/api/effacer":
@@ -641,6 +691,51 @@ class Handler(BaseHTTPRequestHandler):
         meta["chemin"] = str((folder / f"{ident}.wav").relative_to(DATA_DIR))
         meta["type"] = type_
         self.send(201, meta)
+
+    def receive_phrase(self, me, q):
+        d = sentence_set()
+        texts = {p["id"]: p["texte"] for p in d["phrases"]} | {FREE: ""}
+        condition, phrase = q.get("condition", ""), q.get("phrase", "")
+        if condition not in {c["id"] for c in d["conditions"]}:
+            raise ValueError("condition inconnue")
+        if phrase not in texts:
+            raise ValueError("phrase inconnue")
+        text = said(q.get("dit") or texts[phrase])
+        pcm, duration = read_wav(self.body())
+        low, high = PHRASE_LIMITS_S
+        if not low <= duration <= high:
+            raise ValueError(f"durée {duration:.1f} s hors de {low}–{high} s")
+        ident = new_id()
+        meta = {"id": ident, "jeu": d["jeu"], "phrase": phrase, "texte": texts[phrase], "dit": text,
+                "condition": condition, "duree": round(duration, 2), "niveaux": levels(pcm),
+                "appareil": (self.headers.get("User-Agent") or "")[:200],
+                "quand": time.strftime("%Y-%m-%dT%H:%M:%S%z")}
+        folder = phrases_dir(me["locuteur"]) / condition
+        folder.mkdir(parents=True, exist_ok=True)
+        (folder / f"{ident}.wav").write_bytes(self.raw_wav)
+        write_json(folder / f"{ident}.json", meta)
+        log.info("sentence %s %s %s %.1f s", me["locuteur"], phrase, condition, duration)
+        self.send(201, dict(meta, chemin=str((folder / f"{ident}.wav").relative_to(DATA_DIR))))
+
+    def correct_phrase(self, me):
+        d = json.loads(self.body(4096) or b"{}")
+        p = owned_take(str(d.get("chemin", "")), me["locuteur"])
+        if not p or not p.exists() or p.relative_to(DATA_DIR.resolve()).parts[0] != "phrases":
+            return self.error(404, "prise introuvable")
+        meta = dict(read_json(p.with_suffix(".json"), {}), dit=said(d.get("dit")))
+        write_json(p.with_suffix(".json"), meta)
+        self.send(200, meta)
+
+    def delete_phrases(self, me):
+        d = json.loads(self.body(4096) or b"{}")
+        if d.get("confirmation") != "EFFACER":
+            raise ValueError("confirmation manquante")
+        n = 0
+        for root in (DATA_DIR / "phrases").glob(f"*/{me['locuteur']}"):
+            n += sum(1 for _ in root.rglob("*.wav"))
+            shutil.rmtree(root)
+        log.info("every sentence deleted for %s: %d takes", me["locuteur"], n)
+        self.send(200, {"efface": n})
 
     def drop_wake(self, q):
         """A device (aria) drops off the seconds before a wake-up. The only

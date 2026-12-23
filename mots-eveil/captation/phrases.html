@@ -1,0 +1,115 @@
+<!doctype html>
+<html lang="fr-CA">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Phrases pour la transcription</title>
+<style>
+  :root {
+    --bg: #f6f4ef; --card: #ffffff; --text: #1d1b18; --muted: #6b655c;
+    --line: #e2ddd3; --accent: #2f6f4f; --accent-text: #ffffff;
+    --alert: #a33a2a; --ok: #2f6f4f; --rec: #c0392b;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #161513; --card: #211f1c; --text: #ece8e0; --muted: #a39d92;
+      --line: #36332e; --accent: #6fbf94; --accent-text: #10241a;
+      --alert: #e07a68; --ok: #6fbf94; --rec: #ff6b5b;
+    }
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--text);
+         font: 16px/1.45 system-ui, -apple-system, "Segoe UI", sans-serif; }
+  main { max-width: 760px; margin: 0 auto; padding: 16px; }
+  header { display: flex; flex-wrap: wrap; gap: 8px 16px; align-items: baseline; justify-content: space-between; }
+  h1 { font-size: 1.3rem; margin: 8px 0; }
+  .qui { color: var(--muted); font-size: .9rem; }
+  nav { display: flex; gap: 4px; flex-wrap: wrap; margin: 12px 0; }
+  nav button { background: transparent; color: var(--text); border: 1px solid var(--line); }
+  nav button[aria-pressed="true"] { background: var(--accent); color: var(--accent-text); border-color: var(--accent); }
+  section.carte { background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 16px; margin-bottom: 16px; }
+  button { font: inherit; padding: 10px 16px; border-radius: 10px; border: 0; cursor: pointer;
+           background: var(--accent); color: var(--accent-text); }
+  button.second { background: transparent; color: var(--text); border: 1px solid var(--line); }
+  button.danger { background: var(--alert); color: #fff; }
+  button:disabled { opacity: .5; cursor: default; }
+  select, input, textarea { font: inherit; padding: 8px; border-radius: 8px; border: 1px solid var(--line);
+                            background: var(--bg); color: var(--text); max-width: 100%; }
+  textarea { width: 100%; min-height: 8em; }
+  .phrase { font-size: clamp(2rem, 9vw, 3.4rem); font-weight: 700; text-align: center; margin: 12px 0 4px; }
+  .consigne { text-align: center; font-size: 1.15rem; color: var(--muted); margin-bottom: 12px; }
+  .rangee { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; justify-content: center; margin: 8px 0; }
+  .barre { height: 10px; background: var(--line); border-radius: 6px; overflow: hidden; }
+  .barre > div { height: 100%; background: var(--accent); width: 0; transition: width .3s; }
+  .progres { font-size: .9rem; color: var(--muted); margin-top: 4px; text-align: center; }
+  .etat { text-align: center; font-size: 1.6rem; min-height: 2.2em; margin: 8px 0; font-weight: 600; }
+  .etat.enreg { color: var(--rec); }
+  .vu { height: 8px; background: var(--line); border-radius: 4px; overflow: hidden; margin: 4px auto; max-width: 320px; }
+  .vu > div { height: 100%; background: var(--ok); width: 0; }
+  .note { font-size: .92rem; color: var(--muted); }
+  .alerte { color: var(--alert); }
+  .bon { color: var(--ok); }
+  ul.prises { list-style: none; padding: 0; margin: 0; }
+  ul.prises li { display: flex; flex-wrap: wrap; gap: 6px 12px; align-items: center; padding: 8px 0; border-bottom: 1px solid var(--line); }
+  ul.prises li .quoi { flex: 1 1 220px; }
+  ul.prises li button { padding: 6px 10px; }
+  .cache { display: none !important; }
+  label { display: block; margin: 10px 0 4px; font-weight: 600; }
+  .revue li audio { max-width: 100%; }
+  .phrase { font-size: clamp(1.6rem, 6.5vw, 2.8rem); line-height: 1.2; min-height: 2.4em; }
+  .dit { display: flex; gap: 8px; flex: 1 1 100%; }
+  .dit input { flex: 1; min-width: 0; }
+  #condition { width: 100%; }
+</style>
+</head>
+<body>
+<main>
+  <header>
+    <h1>Phrases pour la transcription</h1>
+    <a href="/">Mots d'éveil</a>
+    <div class="qui" id="qui"></div>
+  </header>
+  <p class="note">Ces phrases servent à comparer des moteurs de transcription sur nos vraies voix. Elles restent sur
+    le NAS de la maison, à part des mots d'éveil, et chacun ne voit que les siennes.</p>
+
+  <p id="erreur" class="alerte cache" role="alert"></p>
+
+  <section class="carte">
+    <label for="condition" style="margin-top:0">Où êtes-vous ?</label>
+    <select id="condition"></select>
+    <div class="phrase" id="phrase"></div>
+    <div class="consigne">Dites-la comme vous la diriez à Bob. Si vos mots changent, corrigez le texte après.</div>
+    <div class="barre"><div id="barre"></div></div>
+    <div class="progres" id="progres"></div>
+    <div class="etat" id="etat" aria-live="polite"></div>
+    <div class="vu"><div id="vu"></div></div>
+    <div class="rangee">
+      <button id="go">Enregistrer</button>
+      <button id="stop" class="cache">J'ai fini</button>
+      <button id="passer" class="second">Autre phrase</button>
+    </div>
+    <div class="rangee">
+      <button id="serie" class="second">Série mains libres (10 phrases)</button>
+      <button id="libre" class="second">Commande libre</button>
+    </div>
+    <div id="revue"></div>
+    <p class="note">L'enregistrement s'arrête seul après un silence. En série : un bip, vous lisez, ça passe à la
+      suivante. Les bonnes prises partent toutes seules, les autres phrases reviennent.</p>
+  </section>
+
+  <section class="carte">
+    <h2 style="font-size:1.05rem;margin-top:0">Mes phrases</h2>
+    <p class="note">Le texte doit être exactement ce qui a été dit : c'est lui qui sert à noter les moteurs.</p>
+    <ul class="prises" id="liste"></ul>
+    <h2 style="font-size:1.05rem;margin-top:24px">Tout effacer</h2>
+    <p class="note">Efface toutes vos phrases. Vos mots d'éveil ne sont pas touchés.</p>
+    <div class="rangee" style="justify-content:flex-start">
+      <input id="confirmer" placeholder="tapez EFFACER" aria-label="Tapez EFFACER pour confirmer" autocomplete="off">
+      <button class="danger" id="tout-effacer">Tout effacer</button>
+    </div>
+  </section>
+</main>
+<script src="/commun.js"></script>
+<script src="/phrases.js"></script>
+</body>
+</html>
