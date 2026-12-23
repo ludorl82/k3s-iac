@@ -251,6 +251,16 @@
       "to": "app:labodeludo"
     },
     {
+      "from": "app:litellm",
+      "kind": "part-of",
+      "to": "cluster:k3s"
+    },
+    {
+      "from": "workload:litellm/litellm",
+      "kind": "part-of",
+      "to": "app:litellm"
+    },
+    {
       "from": "app:logging",
       "kind": "part-of",
       "to": "cluster:k3s"
@@ -996,6 +1006,27 @@
         "kind": "Deployment"
       },
       "source": "labodeludo/gh-runner.yaml"
+    },
+    {
+      "id": "app:litellm",
+      "kind": "app",
+      "label": "litellm",
+      "layer": "cluster",
+      "meta": {
+        "namespace": "litellm",
+        "path": "litellm"
+      },
+      "source": "argocd/apps/litellm.yaml"
+    },
+    {
+      "id": "workload:litellm/litellm",
+      "kind": "workload",
+      "label": "litellm",
+      "layer": "cluster",
+      "meta": {
+        "kind": "Deployment"
+      },
+      "source": "litellm/deployment.yaml"
     },
     {
       "id": "app:logging",
