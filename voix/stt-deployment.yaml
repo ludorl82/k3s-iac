@@ -69,7 +69,7 @@ spec:
           ports:
             # hostPort, as for the voice (deployment.yaml): the caller's address
             # arrives intact, and networkpolicy.yaml lets Home Assistant alone
-            # in. HA dials stella.tptpt.in:10300 (172.16.10.98).
+            # in. HA dials 172.16.10.98:10300.
             - { name: wyoming, containerPort: 10300, hostPort: 10300 }
           # The port opens once the model is on the card and warmed up.
           startupProbe:
