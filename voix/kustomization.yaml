@@ -1,5 +1,5 @@
 # The ConfigMap keeps a fixed name (Argo CD does not prune): after a change of
-# a script, `kubectl -n voix rollout restart deploy/voix`.
+# a script, `kubectl -n voix rollout restart deploy/voix` (or `deploy/relais`).
 apiVersion: kustomize.config.k8s.io/v1beta1
 kind: Kustomization
 
@@ -9,12 +9,19 @@ resources:
   - namespace.yaml
   - deployment.yaml
   - networkpolicy.yaml
+  - relais.yaml
 
 configMapGenerator:
   - name: voix-scripts
     files:
       - preparer.py
       - requirements.txt
+      - serveur.py
+  # The relay reads and cuts the text with serveur.py's code.
+  - name: relais-scripts
+    files:
+      - relais.py
+      - requirements-relais.txt
       - serveur.py
 
 generatorOptions:
