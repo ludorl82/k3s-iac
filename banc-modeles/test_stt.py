@@ -171,6 +171,58 @@ class Watch(unittest.TestCase):
                                            "vram_pic_mio": 1286}), "m : 7,0 % d'erreur, 0,077 s par phrase, 1,3 Go")
 
 
+class Run(unittest.TestCase):
+    """One run of the watch, with the cluster and the bucket played."""
+    NOW = dt.datetime(2026, 12, 24, tzinfo=dt.timezone.utc)
+
+    def watch(self, answers, state=None, plan_only=False):
+        files = {"voix-etat.json": state or {}, "voix-index.json": []}
+        jobs, sent = [], []
+
+        class V:
+            NOW, PLAN_ONLY = self.NOW, plan_only
+            log = staticmethod(lambda msg: None)
+            get_json = staticmethod(lambda url: [])
+            nas_answers = staticmethod(lambda: False)
+            s3_read = staticmethod(lambda key, default: files.get(key, default))
+            s3_write = staticmethod(lambda key, obj: files.__setitem__(key, json.loads(json.dumps(obj))))
+            notify = staticmethod(lambda title, body: sent.append((title, body)))
+
+            @staticmethod
+            def run_job_raw(job, marker):
+                jobs.append(job)
+                return answers.pop(0)
+        return veille_voix.run(V), files, jobs, sent
+
+    def test_a_run_measures_writes_and_tells(self):
+        cat = veille_voix.catalogue()
+        first = cat["modeles"][0]["id"]
+        ok = {"modele": first, "statut": "ok", "wer": 0.07, "delai_median_s": 0.1, "vram_pic_mio": 1024}
+        results, files, jobs, sent = self.watch([ok, None])
+        self.assertEqual(len(jobs), cat["veille"]["par_nuit"])
+        self.assertEqual([r["statut"] for r in results], ["ok", "echec"])
+        self.assertEqual(len(files["voix-index.json"]), 2)
+        self.assertEqual(len(files["voix-etat.json"]["mesures"]), 2)
+        self.assertEqual(len(sent), 1)
+        self.assertNotIn("nuit", sent[0][0])
+        self.assertEqual(veille_voix.failed(results), [cat["modeles"][1]["id"]])
+
+    def test_a_plan_starts_nothing(self):
+        results, files, jobs, sent = self.watch([], plan_only=True)
+        self.assertEqual((results, jobs, sent), ([], [], []))
+
+    def test_nothing_new_and_a_recent_cleanup_start_nothing(self):
+        cat = veille_voix.catalogue()
+        state = {"mesures": {veille_voix.key(m, cat["veille"]["jeu"]): {} for m in cat["modeles"]},
+                 "menage": self.NOW.isoformat()}
+        results, files, jobs, sent = self.watch([], state=state)
+        self.assertEqual((results, jobs, sent), ([], [], []))
+
+    def test_a_found_model_that_does_not_load_is_not_a_failure(self):
+        self.assertEqual(veille_voix.failed([{"modele": "hf-x", "statut": "echec", "decouvert": True},
+                                             {"modele": "y", "statut": "ne_rentre_pas"}]), [])
+
+
 class Cache(unittest.TestCase):
     """The node's cache and its NAS copy, on two temporary folders."""
 

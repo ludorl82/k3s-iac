@@ -395,8 +395,7 @@ class Contexts(unittest.TestCase):
         with mock.patch.multiple(veille, make_plan=lambda s: ({"llamacpp": "b1"}, plan), run_job=job,
                                  s3_read=lambda key, default: default, cache_job=lambda *a: True,
                                  wait_for_lease=mock.DEFAULT, ssh_bob=mock.DEFAULT,
-                                 kuma_monitor=lambda pause: True, publish=mock.DEFAULT, notify=mock.DEFAULT) as m, \
-                mock.patch.object(veille.veille_voix, "step", lambda v: []):
+                                 kuma_monitor=lambda pause: True, publish=mock.DEFAULT, notify=mock.DEFAULT) as m:
             m["publish"].return_value = True
             return veille.main(), calls, m
 

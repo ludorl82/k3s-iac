@@ -12,6 +12,7 @@ resources:
   - rbac.yaml
   - known-hosts.yaml
   - cronjob.yaml
+  - cronjob-voix.yaml
 
 configMapGenerator:
   - name: banc-scripts
@@ -25,7 +26,7 @@ configMapGenerator:
       - test-outils-ha.json
       - test-nuit-verdicts.json
       - test-outils-mcp.json
-      # The two speech benches, and their side of the night watch.
+      # The two speech benches, and their own watch (cronjob-voix.yaml).
       - veille_voix.py
       - voix_cache.py
       - voix-job.json

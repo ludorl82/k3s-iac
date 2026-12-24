@@ -1,0 +1,66 @@
+# The speech bench's watch: measures on vega the speech-to-text models
+# nobody has measured yet (stt-catalogue.json, then what is new on Hugging
+# Face), one disposable Job per model. See README.md, « Speech-to-text ».
+#
+# Apart from banc-veille on purpose: nothing stops for a speech measurement
+# (vega's card has room next to its usual load), so this one may run by day
+# and while the chat bench holds bob's cards.
+#
+# suspend: true - scheduling owned by Cronicle (« Banc d'essai de la voix »):
+# kubectl create job -n banc-modeles --from=cronjob/banc-voix.
+# Nothing new = exits in a few seconds.
+#
+# Secrets (see cronjob.yaml): banc-modeles-s3 for the state and the results,
+# banc-ntfy (optional) for the line on Ludo's phone. Nothing else: no SSH
+# key, no Kuma login, no R2 token.
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: banc-voix
+  namespace: banc-modeles
+spec:
+  schedule: "30 3 * * *"
+  suspend: true
+  concurrencyPolicy: Forbid
+  successfulJobsHistoryLimit: 3
+  failedJobsHistoryLimit: 3
+  jobTemplate:
+    spec:
+      backoffLimit: 0
+      # Two measurements of 20 minutes at most (voix-job.json), usually five.
+      activeDeadlineSeconds: 3000
+      template:
+        spec:
+          serviceAccountName: banc-veille
+          restartPolicy: Never
+          containers:
+            - name: veille
+              image: alpine:3.24
+              command:
+                - sh
+                - -c
+                - |
+                  set -eu
+                  apk add --no-cache python3 aws-cli > /dev/null
+                  exec python3 -u /banc/veille_voix.py
+              env:
+                - name: BANC_BUCKET
+                  value: banc-modeles-telepitpit-com
+                - name: BANC_NTFY_URL
+                  value: http://ntfy.ntfy.svc.cluster.local/banc
+                - name: BANC_NTFY_TOKEN
+                  valueFrom: { secretKeyRef: { name: banc-ntfy, key: token, optional: true } }
+                - name: AWS_ACCESS_KEY_ID
+                  valueFrom: { secretKeyRef: { name: banc-modeles-s3, key: AWS_ACCESS_KEY_ID } }
+                - name: AWS_SECRET_ACCESS_KEY
+                  valueFrom: { secretKeyRef: { name: banc-modeles-s3, key: AWS_SECRET_ACCESS_KEY } }
+                - name: AWS_REGION
+                  valueFrom: { secretKeyRef: { name: banc-modeles-s3, key: AWS_REGION } }
+              resources:
+                requests: { cpu: 50m, memory: 128Mi }
+                limits: { memory: 512Mi }
+              volumeMounts:
+                - { name: scripts, mountPath: /banc, readOnly: true }
+          volumes:
+            - name: scripts
+              configMap: { name: banc-scripts }

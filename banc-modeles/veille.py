@@ -50,8 +50,6 @@ import urllib.error
 import urllib.parse
 import urllib.request
 
-import veille_voix
-
 HERE = os.path.dirname(os.path.abspath(__file__))
 NS = "banc-modeles"
 BUCKET = os.environ.get("BANC_BUCKET", "")
@@ -455,7 +453,8 @@ def manifest(name, item, mode, file=None):
 
 def run_job_raw(job, marker):
     """Creates a ready-made Job, waits for it to end, returns the JSON that
-    follows `marker` in its log (None without one). For the speech bench."""
+    follows `marker` in its log (None without one). For the speech bench
+    (veille_voix.py, which borrows this module's helpers)."""
     name = job["metadata"]["name"]
     k8s("POST", f"/apis/batch/v1/namespaces/{NS}/jobs", job)
     log(f"{name}: started")
@@ -598,17 +597,11 @@ def main():
     CONTEXT_ROWS[:] = s3_read("contextes.json", [])
     if PUBLISH_ONLY:
         return 0 if publish(s3_read("index.json", [])) else 1
-    # The speech bench first: on another node, it stops nothing. Two Jobs of
-    # 20 minutes at most (voix-job.json), usually five. It catches its own
-    # failures.
-    speech = veille_voix.step(sys.modules[__name__])
     state = s3_read("etat.json", {})
     versions, plan = make_plan(state)
     log(f"versions under test: {versions}")
     if not plan:
         log("nothing new: bob is not touched")
-        if speech:
-            SUMMARY[0] = f"transcription : {len(speech)} mesure(s)"
         return 0
     for item in plan:
         log(f"planned: {item['cle']}")
