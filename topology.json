@@ -496,6 +496,16 @@
       "to": "host:worker2"
     },
     {
+      "from": "workload:voix/stt",
+      "kind": "part-of",
+      "to": "app:voix"
+    },
+    {
+      "from": "workload:voix/stt",
+      "kind": "pinned-to",
+      "to": "host:stella"
+    },
+    {
       "from": "app:logging",
       "kind": "uses",
       "to": "external:nas"
@@ -1510,6 +1520,16 @@
         "kind": "Deployment"
       },
       "source": "voix/relais.yaml"
+    },
+    {
+      "id": "workload:voix/stt",
+      "kind": "workload",
+      "label": "stt",
+      "layer": "cluster",
+      "meta": {
+        "kind": "Deployment"
+      },
+      "source": "voix/stt-deployment.yaml"
     },
     {
       "id": "external:nas",
