@@ -278,7 +278,9 @@ Discovery only keeps repos whose Hugging Face tag (`pipeline_tag`) is a
 chat model: `text-generation`, `image-text-to-text`, `any-to-any`, or no tag
 at all (the prod Qwen3.8-27B has none). A text-to-image GGUF (MOSS-Image,
 2026-11-04: `unknown model architecture: 'moss_image'`), a speech or an
-embeddings model is never downloaded.
+embeddings model is never downloaded. Neither is one tagged
+`decision-model`: Hugging Face files Clef-2 under `image-text-to-text`, but it
+generates no text and llama-server answers 501 to the chat (2026-12-24).
 
 ## Speech-to-text (stt.py)
 

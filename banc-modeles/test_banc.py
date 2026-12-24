@@ -68,10 +68,13 @@ class Quantization(unittest.TestCase):
 
 class Discovery(unittest.TestCase):
     def find(self, repos, state=None):
+        """repos: (id, parameters) or (id, parameters, more fields)."""
         def answer(url, *a, **k):
             author = url.split("author=")[1].split("&")[0]
+            # Hugging Face only returns the fields asked for.
+            self.assertIn("expand%5B%5D=tags", url)
             return [{"id": r, "createdAt": veille.NOW.isoformat(), "downloads": 10**6,
-                     "gguf": {"total": params}} for r, params in repos if r.startswith(author + "/")]
+                     "gguf": {"total": params}, **(more[0] if more else {})} for r, params, *more in repos if r.startswith(author + "/")]
         with mock.patch.object(veille, "get_json", answer), \
                 mock.patch.object(banc, "weigh", lambda *a: (5e9, 0)):
             return [m["decouvert"] for m in DISCOVERIES(state or {})]
@@ -91,6 +94,13 @@ class Discovery(unittest.TestCase):
                                     ("LiquidAI/Small-GGUF", 4e8), ("unsloth/Zed-GGUF", 8e9)]),
                          ["unsloth/Zed-GGUF"])
 
+
+    def test_a_decision_model_is_left_out(self):
+        """Clef-2 is filed under image-text-to-text; only its tags tell."""
+        chat = {"pipeline_tag": "image-text-to-text", "tags": ["gguf", "conversational"]}
+        decision = {**chat, "tags": ["gguf", "decision-model", "conversational"]}
+        self.assertEqual(self.find([("ggml-org/Clef-2-GGUF", 33e9, decision), ("unsloth/Zed-GGUF", 8e9, chat)]),
+                         ["unsloth/Zed-GGUF"])
 
     def test_the_table_does_not_count_against_the_cards(self):
         """Hugging Face says 56 G parameters for Qwen4-35B, table included."""

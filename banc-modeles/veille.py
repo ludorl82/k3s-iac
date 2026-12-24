@@ -174,7 +174,8 @@ def discoveries(state):
     for author in d["auteurs"]:
         q = urllib.parse.urlencode([("author", author), ("sort", "createdAt"), ("direction", "-1"), ("limit", "30"),
                                     ("filter", "gguf"), ("expand[]", "gguf"), ("expand[]", "createdAt"),
-                                    ("expand[]", "downloads"), ("expand[]", "pipeline_tag")])
+                                    ("expand[]", "downloads"), ("expand[]", "pipeline_tag"),
+                                    ("expand[]", "tags")])
         for m in get_json(f"https://huggingface.co/api/models?{q}"):
             created = dt.datetime.fromisoformat(m["createdAt"].replace("Z", "+00:00"))
             params = (m.get("gguf") or {}).get("total") or 0
@@ -191,7 +192,11 @@ def discoveries(state):
                     # (MOSS-Image, 2026-11-04), a speech recognition or an
                     # embeddings model has nothing to answer. No tag at all:
                     # try it, the prod Qwen3.8-27B has none.
-                    or (m.get("pipeline_tag") or None) not in CHAT_TASKS):
+                    or (m.get("pipeline_tag") or None) not in CHAT_TASKS
+                    # Filed under a chat task all the same, but it generates
+                    # no text: llama-server answers 501 to the chat (Clef-2,
+                    # 2026-12-24, after 33 GB of download).
+                    or NOT_CHAT_TAGS & set(m.get("tags") or [])):
                 continue
             found.append({"id": model_id, "decouvert": m["id"],
                           "note": f"découvert sur Hugging Face, {params / 1e9:.1f} G paramètres, "
@@ -242,6 +247,7 @@ def placement(repo):
 
 
 CHAT_TASKS = {None, "text-generation", "image-text-to-text", "any-to-any"}
+NOT_CHAT_TAGS = {"decision-model"}
 
 
 def make_plan(state):
