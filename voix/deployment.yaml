@@ -1,8 +1,9 @@
 # voix: Bob's voice for Home Assistant, made in the house (Ludo chose
 # Qwen3-TTS by ear, 2026-12-23). See README.md.
 #
-# On stella: its RTX 3060 Laptop (6 GB) is free since the relief model left.
-# About 3.3 GB used; a speech-to-text model of 1.4 GB should fit beside it.
+# On vega since 2026-12-24, next to Frigate and the embeddings (bge-m3): the
+# three services that stay up share its RTX 3050 (6 GB, about 5 GB used), and
+# stella's card is left whole to the benches. First on stella (2026-12-23).
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -21,7 +22,7 @@ spec:
         app: voix
     spec:
       nodeSelector:
-        kubernetes.io/hostname: stella
+        kubernetes.io/hostname: vega
       runtimeClassName: nvidia-cdi  # frigate/runtimeclass.yaml
       automountServiceAccountToken: false
       enableServiceLinks: false
@@ -69,7 +70,7 @@ spec:
           ports:
             # hostPort, not a LoadBalancer: the caller's address arrives intact,
             # and networkpolicy.yaml lets Home Assistant alone in. HA dials
-            # stella.tptpt.in:10200 (172.16.10.98).
+            # vega.tptpt.in:10200 (172.16.10.97).
             - { name: wyoming, containerPort: 10200, hostPort: 10200 }
           # The port opens once the graphs are built: 15 s after the start.
           startupProbe:

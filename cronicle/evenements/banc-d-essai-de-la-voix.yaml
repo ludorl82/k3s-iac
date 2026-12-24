@@ -20,7 +20,7 @@ timeout: 3300
 catch_up: 0
 max_children: 1
 notes: |-
-  Banc d'essai de la transcription sur la RTX 3050 de vega, à côté de sa charge habituelle. Rien n'est arrêté pour lui : il roule de jour comme de nuit, et en même temps que « Banc d'essai des modèles » (bob).
+  Banc d'essai de la transcription sur la RTX 3060 Laptop de stella, la carte laissée aux bancs (vega jusqu'au 2026-12-24). Rien n'est arrêté pour lui : il roule de jour comme de nuit, et en même temps que « Banc d'essai des modèles » (bob).
 
   Lance le CronJob suspendu banc-voix (namespace banc-modeles), attend, journalise, supprime le Job.
   Rien de neuf (stt-catalogue.json, Hugging Face) = fin en quelques secondes. Sinon : au plus deux mesures par passe, 20 min chacune au plus.

@@ -4,7 +4,7 @@ Started by Cronicle (« Banc d'essai de la voix »), on its own schedule: it
 shares nothing with the chat bench but the bucket, the NAS and the helpers of
 veille.py. It can run while the chat bench does, and by day.
 
-Measures, on a node whose card has room next to its usual load (vega), the
+Measures, on the node whose card is left to the benches (stella), the
 speech-to-text models nobody has measured yet: those of stt-catalogue.json
 first, then what is new on Hugging Face. One Job per model (voix-job.json,
 stt.py inside). Nothing stops for it.
@@ -75,8 +75,14 @@ def discoveries(cat, state, get_json, now):
 def plan(cat, state, found):
     """What to measure tonight: the catalogue first, then the discoveries;
     never twice the same model, revision and set."""
-    set_name, done = cat["veille"]["jeu"], state.get("mesures", {})
-    wanted = [m for m in cat["modeles"] + found if key(m, set_name) not in done]
+    set_name, done, node = cat["veille"]["jeu"], state.get("mesures", {}), cat["veille"]["noeud"]
+
+    def due(m):
+        # « Does not fit » is the answer of one card: asked again on another.
+        # Before the node was written down (2026-12-24), it was vega.
+        before = done.get(key(m, set_name))
+        return before is None or (before.get("statut") == "ne_rentre_pas" and before.get("noeud", "vega") != node)
+    wanted = [m for m in cat["modeles"] + found if due(m)]
     return wanted[:cat["veille"]["par_nuit"]]
 
 
@@ -153,9 +159,10 @@ def run(v):
         job = manifest(m, watch["jeu"], watch["noeud"], v.NOW, nas)
         r = v.run_job_raw(job, "STT-RESULTAT ") or {"modele": m["id"], "depot": m["depot"], "jeu": watch["jeu"],
                                                      "statut": "echec", "erreur": "aucun résultat dans le journal"}
-        r["date"] = v.NOW.isoformat(timespec="seconds")
+        r["date"], r["noeud"] = v.NOW.isoformat(timespec="seconds"), watch["noeud"]
         v.log(f"speech: {line(r)}")
-        state.setdefault("mesures", {})[key(m, watch["jeu"])] = {"date": r["date"], "statut": r.get("statut")}
+        state.setdefault("mesures", {})[key(m, watch["jeu"])] = {"date": r["date"], "statut": r.get("statut"),
+                                                                "noeud": watch["noeud"]}
         state["menage"] = r["date"]
         if m.get("decouvert"):
             r["decouvert"] = True

@@ -1,9 +1,9 @@
-# The speech bench's watch: measures on vega the speech-to-text models
+# The speech bench's watch: measures on stella the speech-to-text models
 # nobody has measured yet (stt-catalogue.json, then what is new on Hugging
 # Face), one disposable Job per model. See README.md, « Speech-to-text ».
 #
 # Apart from banc-veille on purpose: nothing stops for a speech measurement
-# (vega's card has room next to its usual load), so this one may run by day
+# (stella's card is the benches' own), so this one may run by day
 # and while the chat bench holds bob's cards.
 #
 # suspend: true - scheduling owned by Cronicle (« Banc d'essai de la voix »):

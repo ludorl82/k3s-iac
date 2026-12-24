@@ -218,6 +218,16 @@ class Run(unittest.TestCase):
         results, files, jobs, sent = self.watch([], state=state)
         self.assertEqual((results, jobs, sent), ([], [], []))
 
+    def test_what_did_not_fit_is_asked_again_on_another_card(self):
+        cat = veille_voix.catalogue()
+        node, m = cat["veille"]["noeud"], cat["modeles"][0]
+        done = {"mesures": {veille_voix.key(x, cat["veille"]["jeu"]): {"statut": "ok"} for x in cat["modeles"]}}
+        k = veille_voix.key(m, cat["veille"]["jeu"])
+        done["mesures"][k] = {"statut": "ne_rentre_pas", "noeud": "another"}
+        self.assertEqual(veille_voix.plan(cat, done, []), [m])
+        done["mesures"][k] = {"statut": "ne_rentre_pas", "noeud": node}
+        self.assertEqual(veille_voix.plan(cat, done, []), [])
+
     def test_a_found_model_that_does_not_load_is_not_a_failure(self):
         self.assertEqual(veille_voix.failed([{"modele": "hf-x", "statut": "echec", "decouvert": True},
                                              {"modele": "y", "statut": "ne_rentre_pas"}]), [])

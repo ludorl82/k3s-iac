@@ -259,11 +259,11 @@ clips one at a time, the way a voice assistant does.
 
 - `stt-catalogue.json`: the models (pinned revisions), the image, the
   libraries, the sets of clips.
-- `voix-job.json`: one measurement = one Job, on vega's RTX 3050, next to
+- `voix-job.json`: one measurement = one Job, on stella's RTX 3060 Laptop (vega's RTX 3050 until 2026-12-24), next to
   bge-m3. Nothing stops for it: bob and its chat are not involved. By hand:
 
       sed -e 's/@SCRIPT@/stt/' -e 's/@MODELE@/whisper-large-v3-turbo/' \
-          -e 's/@JEU@/cv-qc-v1/' -e 's/@NOEUD@/vega/' -e 's/@CARTES@/all/' \
+          -e 's/@JEU@/cv-qc-v1/' -e 's/@NOEUD@/stella/' -e 's/@CARTES@/all/' \
           -e "s/@ID@/$(date +%d%H%M%S)/" banc-modeles/voix-job.json | kubectl create -f -
 
 - By hand with the NAS mounted (so: only while the NAS is up), the very Job
@@ -278,7 +278,7 @@ clips one at a time, the way a voice assistant does.
   the cleanup alone. Rules: `cache` in `stt-catalogue.json`.
 - `veille_voix.py`: the speech bench's own watch (CronJob `banc-voix`,
   suspended; Cronicle « Banc d'essai de la voix » starts it four times a
-  day). Apart from the chat bench since 2026-12-24: it runs on vega, stops
+  day). Apart from the chat bench since 2026-12-24: it runs on stella, stops
   nothing, and so needs neither the night nor to wait for bob. It measures
   what the speech catalogue holds and has not been measured yet, then what
   is new on Hugging Face: recent speech-to-text models that `transformers`
