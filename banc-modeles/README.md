@@ -259,6 +259,11 @@ embeddings model is never downloaded.
 
 ## Speech-to-text (stt.py)
 
+**Stopped on 2026-12-24** (Ludo): the Cronicle event is disabled, nothing is
+measured on a schedule. The scripts and the results stay, to measure by hand.
+stella's card now holds the house's own speech-to-text (`voix/`,
+« Transcription »): a measurement there needs that service scaled to zero first.
+
 A second bench, apart from the chat models: **which open engine hears Québec
 French, and what does it cost on one card?** `banc.py` only speaks
 `/v1/chat/completions`; this one loads a model with `transformers` and feeds it
@@ -284,8 +289,8 @@ clips one at a time, the way a voice assistant does.
   after 30. On a week without any measurement, the watch starts a run for
   the cleanup alone. Rules: `cache` in `stt-catalogue.json`.
 - `veille_voix.py`: the speech bench's own watch (CronJob `banc-voix`,
-  suspended; Cronicle « Banc d'essai de la voix » starts it four times a
-  day). Apart from the chat bench since 2026-12-24: it runs on stella, stops
+  suspended; Cronicle « Banc d'essai de la voix » started it four times a
+  day until 2026-12-24). Apart from the chat bench since 2026-12-24: it runs on stella, stops
   nothing, and so needs neither the night nor to wait for bob. It measures
   what the speech catalogue holds and has not been measured yet, then what
   is new on Hugging Face: recent speech-to-text models that `transformers`

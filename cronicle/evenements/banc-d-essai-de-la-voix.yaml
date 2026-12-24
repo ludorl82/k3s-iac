@@ -1,10 +1,13 @@
 # Cronicle event. THE SOURCE IS HERE: a change made in Cronicle's UI
 # without going through this file is drift, reported every day by
 # « Cronicle Drift Check » (cronicle/cronicle-iac.py). See cronicle/README.md.
+# Disabled since 2026-12-24 (Ludo): the speech benches stop, the house runs its
+# own speech-to-text on stella (voix/). Scripts and results are kept; the
+# notes below describe the event as it ran.
 id: emxbancvoix1
 title: "Banc d'essai de la voix"
 category: Maintenance
-enabled: 1
+enabled: 0
 timing:
   hours:
   - 0
