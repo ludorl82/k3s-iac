@@ -3,8 +3,7 @@
   "moteurs": {
     "llamacpp": {
       "depot": "ggml-org/llama.cpp",
-      "image": "ghcr.io/ggml-org/llama.cpp:server-cuda12-{version}",
-      "intervalle_jours": 7
+      "image": "ghcr.io/ggml-org/llama.cpp:server-cuda12-{version}"
     }
   },
   "configs": [
@@ -22,9 +21,13 @@
       "args_llamacpp": ["-ot", "per_layer_token_embd=CPU"],
       "note": "le même Q4 que ci-dessus, une fois, sur les quatre cartes : ce que coûte la RTX 3050" },
     { "id": "qwen4-35b-a3b-q6", "llamacpp": "unsloth/Qwen4-35B-A3B-GGUF:UD-Q6_K_XL",
-      "configs": ["3x3060", "3x3060-1x3050"], "taille_max_go": 55,
+      "configs": ["3x3060"], "taille_max_go": 55,
       "args_llamacpp": ["-ot", "per_layer_token_embd=CPU"],
-      "note": "le fichier que sert la prod de Bob depuis le 2026-12-18, sur quatre cartes (nixos-iac hosts/bob ; ici 8k de contexte, là-bas 384k). 30,5 Go sur les cartes, table n-gram de 21,8 Go en RAM. Un id à part : le site suit la référence par id, sans regarder la quantification" },
+      "note": "30,5 Go sur les cartes, table n-gram de 21,8 Go en RAM. Un id à part : le site suit la référence par id, sans regarder la quantification" },
+    { "id": "qwen4-35b-a3b-q6", "contextes": true, "kv": "q8_0", "llamacpp": "unsloth/Qwen4-35B-A3B-GGUF:UD-Q6_K_XL",
+      "configs": ["3x3060-1x3050"], "taille_max_go": 55,
+      "args_llamacpp": ["-ot", "per_layer_token_embd=CPU", "-ts", "0.85,1,0.6,1.15"],
+      "note": "ce que sert la prod de Bob depuis le 2026-12-18 (nixos-iac hosts/bob) : mêmes cartes, même -ts, même cache 8 bits. La prod a deux places de 224k ; ici une seule, jusqu'à 256k" },
     { "id": "qwen38-27b-q6", "llamacpp": "unsloth/Qwen3.8-27B-GGUF:UD-Q6_K", "configs": ["3x3060"],
       "note": "22,0 Go : le Q6 change-t-il les notes ?" },
     { "id": "qwen3-8b", "reference": true, "llamacpp": "unsloth/Qwen3-8B-GGUF:Q4_K_M" },
@@ -32,13 +35,13 @@
     { "id": "gpt-oss-20b", "reference": true, "llamacpp": "unsloth/gpt-oss-20b-GGUF:Q4_K_M" },
     { "id": "qwen38-27b", "reference": true, "llamacpp": "unsloth/Qwen3.8-27B-GGUF:UD-Q4_K_XL",
       "note": "l'ancien modèle de prod de Bob (chat du site), jusqu'au 2026-12-05" },
-    { "id": "hf-muse-glimmer-1.5-30b", "llamacpp": "ggml-org/Muse-Glimmer-1.5-30B-GGUF:Q4_K_M",
+    { "id": "hf-muse-glimmer-1.5-30b", "contextes": true, "llamacpp": "ggml-org/Muse-Glimmer-1.5-30B-GGUF:Q4_K_M",
       "note": "découvert le 2026-12-20 ; nommé ici parce que deux dépôts (ggml-org, unsloth) publient ce modèle sous le même id" },
     { "id": "gemma4-12b", "reference": true, "llamacpp": "google/gemma-4-12B-it-qat-q4_0-gguf:q4_0",
       "note": "le Gemma 4 de la carte de gamer, QAT de Google (7 Go) ; prend la relève de gemma3-12b comme référence" },
     { "id": "ministral3-14b", "llamacpp": "mistralai/Ministral-3-14B-Instruct-2512-GGUF:Q4_K_M",
       "note": "Mistral, français et outils sur une carte (8,2 Go)" },
-    { "id": "gemma4-26b-a4b", "llamacpp": "unsloth/gemma-4-26B-A4B-it-GGUF:UD-Q4_K_XL", "configs": ["3x3060"],
+    { "id": "gemma4-26b-a4b", "contextes": true, "llamacpp": "unsloth/gemma-4-26B-A4B-it-GGUF:UD-Q4_K_XL", "configs": ["3x3060"],
       "note": "17 Go : face à qwen4 et qwen38-27b" },
     { "id": "granite4.2-8b", "llamacpp": "ibm-granite/granite-4.2-8b-GGUF:Q4_K_M",
       "note": "IBM, outils (5,4 Go)" },
@@ -51,6 +54,21 @@
     { "id": "eurollm-22b", "llamacpp": "bartowski/utter-project_EuroLLM-22B-Instruct-2512-GGUF:Q4_K_M",
       "configs": ["3x3060"],
       "note": "modèle européen (13,7 Go), quant de bartowski" },
+    { "id": "inkling-2-mini-q4", "llamacpp": "unsloth/Inkling-2-Mini-GGUF:UD-Q4_K_M", "configs": ["3x3060"],
+      "note": "16,6 Go ; seul le Q8 était mesuré (hf-inkling-2-mini), sur quatre cartes" },
+    { "id": "qwen3.5-9b", "llamacpp": "unsloth/Qwen3.5-9B-GGUF:Q4_K_M",
+      "note": "5,7 Go : la relève de qwen3-8b sur une carte" },
+    { "id": "ornith-1.5-9b", "llamacpp": "ornith-ai/Ornith-1.5-9B-GGUF:Q4_K_M",
+      "note": "5,8 Go" },
+    { "id": "ornith-1.5-35b-a3b", "llamacpp": "ornith-ai/Ornith-1.5-35B-A3B-GGUF:Q4_K_M", "configs": ["3x3060"],
+      "note": "21,7 Go : face à qwen4" },
+    { "id": "gemma4-31b", "llamacpp": "unsloth/gemma-4-31B-it-qat-GGUF:UD-Q4_K_XL", "configs": ["3x3060"],
+      "note": "QAT, 17,3 Go : le grand frère de gemma4-12b" },
+    { "id": "lfm2.5-24b-a2b", "llamacpp": "LiquidAI/LFM2.5-24B-A2B-GGUF:Q4_K_M", "configs": ["3x3060"],
+      "note": "14,5 Go ; français annoncé" },
+    { "id": "nemotron3.5-lightning-30b-a3b", "llamacpp": "unsloth/NVIDIA-Nemotron-3.5-Lightning-30B-A3B-GGUF:UD-Q4_K_M",
+      "configs": ["3x3060"],
+      "note": "NVIDIA, 25,3 Go ; français annoncé" },
     { "id": "qwen4-35b-a3b-q8", "ponctuel": true, "llamacpp": "unsloth/Qwen4-35B-A3B-GGUF:Q8_0",
       "configs": ["3x3060-1x3050"], "taille_max_go": 62,
       "args_llamacpp": ["-ot", "per_layer_token_embd=CPU"],
@@ -123,6 +141,7 @@
     "mesures_par_nuit": 8,
     "fenetre_minutes": 80,
     "minutes_par_mesure": 20,
+    "minutes_tres_long": 35,
     "taille_max_go": 32
   },
   "cache": {
@@ -139,8 +158,8 @@
     "jetons_generes": 256
   },
   "contextes": {
-    "_doc": "How size costs speed and memory: every « reference » model under llama.cpp, once per set of cards and per size, with the context nearly FULL (README, « Context sizes »). Last in the plan. « kv »: precision of the cache, f16 (llama.cpp's default) or q8_0. « kv_repli »: the precision tried, a later night, for a size that did not fit.",
-    "tailles": [8192, 32768, 131072],
+    "_doc": "How size costs speed and memory: every « reference » model, and those with « contextes »: true, under llama.cpp, once per set of cards and per size, with the context nearly FULL (README, « Context sizes »). Last in the plan. « kv »: precision of the cache, f16 (llama.cpp's default) or q8_0; a model may name its own. « kv_repli »: the precision tried, a later night, for a size that did not fit.",
+    "tailles": [8192, 32768, 131072, 262144],
     "kv": "f16",
     "kv_repli": "q8_0"
   }

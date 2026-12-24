@@ -2,8 +2,7 @@
 """The model bench's orchestrator (CronJob banc-veille).
 
 Every night, started by Cronicle:
-  1. looks for something new: a llama.cpp build (at most one per
-     `intervalle_jours`), a model added to the catalogue, a recent
+  1. looks for something new: a llama.cpp numbered release, a model added to the catalogue, a recent
      GGUF model published on Hugging Face by a followed author;
   2. nothing new: exits in a few seconds, without touching bob;
   3. otherwise, downloads the models into bob's cache with Jobs WITHOUT a GPU,
@@ -131,29 +130,29 @@ def image_exists(image):
 
 
 def version_to_measure(engine, state):
-    """The version under test: the latest published one that has an image, or
-    the one already measured as long as the engine's interval has not passed."""
+    """The version under test: the latest numbered release (v1.2.0), or the one
+    already measured as long as that release has no image. Not the bNNNNN
+    builds, one per change merged, dozens a day (Ludo, 2026-12-24)."""
     conf = CATALOG["moteurs"][engine]
-    previous = state.get("moteurs", {}).get(engine)
-    if previous and conf.get("intervalle_jours"):
-        age = NOW - dt.datetime.fromisoformat(previous["date"])
-        if age < dt.timedelta(days=conf["intervalle_jours"]):
-            return previous["version"]
-    # llama.cpp publishes its bNNNNN builds as prereleases, dozens a day, and
-    # only turns one into an image now and then: looking at 15 versions, the
-    # bench no longer found any (2026-12-14 to 17) and kept the old one. 100
-    # is the maximum for one page of the API.
-    candidates = [r["tag_name"] for r in get_json(f"https://api.github.com/repos/{conf['depot']}/releases?per_page=100")
-                  if r["tag_name"].startswith("b")]
-    for v in candidates:
-        if image_exists(conf["image"].format(version=v)):
-            return v
-    log(f"{engine}: no image for {candidates[:3]}…, keeping {previous and previous['version']}")
-    # Keeping the old one for a night or two is normal; more than a week
-    # behind is not, and nobody reads the log of a green night.
-    if previous and conf.get("intervalle_jours") and age > dt.timedelta(days=2 * conf["intervalle_jours"]):
-        LAGS.append(f"{engine} pas mesuré depuis {age.days} jours, aucune image trouvée")
-    return previous and previous["version"]
+    previous = state.get("moteurs", {}).get(engine, {}).get("version")
+    # « latest » is the last release that is not a prerelease, and the builds
+    # all are; the pattern says so if that ever changes.
+    release = get_json(f"https://api.github.com/repos/{conf['depot']}/releases/latest")
+    tag = release["tag_name"]
+    if tag == previous:
+        return tag
+    if RELEASE.match(tag) and image_exists(conf["image"].format(version=tag)):
+        return tag
+    log(f"{engine}: {tag} is not a numbered release with an image, keeping {previous}")
+    # The image comes a little after the release; days later, something is
+    # wrong, and nobody reads the log of a green night.
+    age = NOW - dt.datetime.fromisoformat(release["published_at"].replace("Z", "+00:00"))
+    if age > dt.timedelta(days=3):
+        LAGS.append(f"{engine} {tag} sortie depuis {age.days} jours, aucune image trouvée")
+    return previous
+
+
+RELEASE = re.compile(r"^v\d+\.\d+\.\d+$")
 
 
 def discoveries(state):
@@ -241,13 +240,13 @@ def context_plan(version, state):
     cache: speed there cannot be computed from the other precision."""
     plan, done, fallback = [], state.get("contextes", {}), CONTEXTS.get("kv_repli")
     for model in CATALOG["modeles"]:
-        if not version or not model.get("reference") or "llamacpp" not in model:
+        if not version or not (model.get("reference") or model.get("contextes")) or "llamacpp" not in model:
             continue
         for config in CATALOG["configs"]:
             if config["id"] not in model.get("configs", [c["id"] for c in CATALOG["configs"] if not c.get("sur_demande")]):
                 continue
             for size in sorted(CONTEXTS["tailles"]):
-                kv = CONTEXTS["kv"]
+                kv = model.get("kv", CONTEXTS["kv"])
                 seen = done.get(context_key(model["id"], config["id"], size, kv))
                 if seen and seen["statut"] == "ne_rentre_pas" and fallback:
                     kv = fallback
@@ -389,14 +388,19 @@ def cache_job(mode, measured=()):
     return r.get("statut") == "ok"
 
 
-def minutes_for(model):
-    """« minutes » of a model: a slow one that reasons needs more than the rest."""
-    return model.get("minutes", LIMITS["minutes_par_mesure"])
+def minutes_for(item):
+    """« minutes » of a model: a slow one that reasons needs more than the rest.
+    So does a very long context: a card that reads 300 tokens a second takes
+    15 minutes to fill 256k once."""
+    usual = LIMITS["minutes_par_mesure"]
+    if item.get("contexte", 0) > 131072:
+        usual = LIMITS["minutes_tres_long"]
+    return item["modele"].get("minutes", usual)
 
 
 def manifest(name, item, mode, file=None):
     engine, config = item["moteur"], item["config"]
-    params = dict(CATALOG["mesure"], minutes=minutes_for(item["modele"]),
+    params = dict(CATALOG["mesure"], minutes=minutes_for(item),
                   taille_max_go=item["modele"].get("taille_max_go", LIMITS["taille_max_go"]),
                   libre_min_go=CACHE["libre_min_go"])
     if item.get("contexte"):
@@ -434,7 +438,7 @@ def manifest(name, item, mode, file=None):
         bench["volumeMounts"].append({"name": "archive", "mountPath": "/archive", "readOnly": True})
     if gpu:
         spec["runtimeClassName"] = "nvidia-cdi"
-    deadline = minutes_for(item["modele"]) * 60 if gpu else 3 * 3600
+    deadline = minutes_for(item) * 60 if gpu else 3 * 3600
     return {"apiVersion": "batch/v1", "kind": "Job",
             "metadata": {"name": name, "namespace": NS, "labels": {"app": "banc-modeles", "banc/mode": mode}},
             "spec": {"backoffLimit": 0, "activeDeadlineSeconds": deadline, "ttlSecondsAfterFinished": 172800,
@@ -569,6 +573,12 @@ def record(state, index, item, r, start_vram=None):
         s3_write(s3_key, full)
         state.setdefault("contextes", {})[context_key(item["modele"]["id"], item["config"]["id"], item["contexte"],
                                                       item["kv"])] = {"fichier": s3_key, "statut": r.get("statut")}
+        # The site shows the first row it finds for a size: a run made again
+        # replaces the old one. A failure does not erase a result.
+        if r.get("statut") != "echec":
+            same = (item["modele"]["id"], item["config"]["id"], item["contexte"], item["kv"])
+            CONTEXT_ROWS[:] = [x for x in CONTEXT_ROWS
+                               if (x["modele"], x["config"], x["contexte"], x["cache_kv"]) != same]
         CONTEXT_ROWS.append(summarize(s3_key, item, r))
         s3_write("etat.json", state)
         s3_write("contextes.json", CONTEXT_ROWS)
