@@ -1,4 +1,5 @@
-# LiteLLM's configuration: which model answers Home Assistant's Bob.
+# LiteLLM's configuration: which model answers Home Assistant's Bob, and who
+# relieves the chat of labodeludo.dev.
 #
 # One name, `qwen4`, so HA keeps the model it already asks for, and the others
 # in order behind it. Asked one after the other, on any error: a stopped qwen4
@@ -24,6 +25,21 @@ model_list:
       timeout: 30
       # Haiku 5.5 takes no sampling settings; `user` is HA's conversation id.
       additional_drop_params: ["temperature", "top_p", "user"]
+
+  # The site's chat when qwen4 does not answer (cloudflare-iac bob-chat, which
+  # counts the calls and stops at 300 a day). An entry of its own: LiteLLM puts
+  # an entry that fails on hold, and the site must not take the house's relief
+  # with it. Anthropic only, as the site's privacy page says.
+  - model_name: haiku-site
+    litellm_params:
+      model: openrouter/anthropic/claude-haiku-5.5
+      api_key: os.environ/OPENROUTER_API_KEY
+      timeout: 20
+      additional_drop_params: ["temperature", "top_p", "user"]
+      extra_body:
+        # Thinking is on by default and spent the whole answer (2026-12-23).
+        reasoning_effort: "none"
+        provider: { only: ["anthropic"], data_collection: "deny" }
 
 router_settings:
   num_retries: 0

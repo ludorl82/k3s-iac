@@ -2,8 +2,8 @@
 # (Ludo, 2026-12-23). HA has no fallback of its own, and the model bench stops
 # qwen4 for hours. See config.yaml for the order of the models.
 #
-# Only HA uses it. The site's chat (bob-chat) and the phone agent (bob-livekit)
-# have a fallback of their own.
+# The site's chat (bob-chat) comes here for `haiku-site` only, by the tunnel. The
+# phone agent (bob-livekit) has a fallback of its own.
 #
 # THE IMAGE IS PINNED BY DIGEST AND RENOVATE LEAVES IT ALONE (renovate.json).
 # LiteLLM's releases were poisoned twice in 2026 to steal keys: PyPI in March,
