@@ -1,0 +1,107 @@
+# stt: the house's own speech-to-text for Home Assistant, Cohere Transcribe 2
+# over Wyoming (Ludo's decision, 2026-12-24). See README.md, « Transcription ».
+#
+# On stella: the model holds 4.5 to 5 GB of the RTX 3060 Laptop (6 GB), which
+# vega's card, shared with Frigate, bge-m3 and the voice, does not have. It has
+# stella's card to itself: a bench run by hand on stella would find it taken.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: stt
+  namespace: voix
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate  # one card, one host port
+  selector:
+    matchLabels:
+      app: stt
+  template:
+    metadata:
+      labels:
+        app: stt
+    spec:
+      nodeSelector:
+        kubernetes.io/hostname: stella
+      runtimeClassName: nvidia-cdi  # frigate/runtimeclass.yaml
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      initContainers:
+        # Libraries once per change of stt_requirements.txt, about 1 min; then
+        # the model (4 GB) once, from the NAS first.
+        - name: preparer
+          image: &image pytorch/pytorch:2.16.0-cuda13.2-cudnn9-runtime
+          command:
+            - bash
+            - -c
+            - |
+              set -euo pipefail
+              if ! cmp -s /app/stt_requirements.txt "$PYTHONUSERBASE/installed.txt"; then
+                rm -rf "$PYTHONUSERBASE"
+                pip install --user --break-system-packages --no-deps --quiet --no-cache-dir \
+                  --no-warn-script-location --root-user-action=ignore -r /app/stt_requirements.txt
+                cp /app/stt_requirements.txt "$PYTHONUSERBASE/installed.txt"
+              fi
+              python3 -u /app/stt_preparer.py
+          env:
+            - { name: PYTHONUSERBASE, value: /cache/deps }
+            - { name: HF_HOME, value: /cache/hf }
+          securityContext: &locked
+            allowPrivilegeEscalation: false
+            capabilities: { drop: [ALL] }
+          resources:
+            requests: { cpu: 100m, memory: 512Mi }
+            limits: { memory: 8Gi }
+          volumeMounts:
+            - { name: scripts, mountPath: /app, readOnly: true }
+            - { name: cache, mountPath: /cache }
+            - { name: nas, mountPath: /nas, readOnly: true }
+      containers:
+        - name: stt
+          image: *image
+          command: ["python3", "-u", "/app/stt_serveur.py"]
+          env:
+            - { name: PYTHONUSERBASE, value: /cache/deps }
+            - { name: HF_HOME, value: /tmp/hf }
+            - { name: HF_HUB_OFFLINE, value: "1" }
+            - { name: NVIDIA_VISIBLE_DEVICES, value: all }
+            - { name: NVIDIA_DRIVER_CAPABILITIES, value: "compute,utility" }
+          ports:
+            # hostPort, as for the voice (deployment.yaml): the caller's address
+            # arrives intact, and networkpolicy.yaml lets Home Assistant alone
+            # in. HA dials stella.tptpt.in:10300 (172.16.10.98).
+            - { name: wyoming, containerPort: 10300, hostPort: 10300 }
+          # The port opens once the model is on the card and warmed up.
+          startupProbe:
+            tcpSocket: { port: wyoming }
+            periodSeconds: 5
+            failureThreshold: 60
+          readinessProbe:
+            tcpSocket: { port: wyoming }
+            periodSeconds: 10
+          livenessProbe:
+            tcpSocket: { port: wyoming }
+            periodSeconds: 30
+            timeoutSeconds: 5
+          securityContext: *locked
+          resources:
+            requests: { cpu: 200m, memory: 3Gi }
+            limits: { memory: 8Gi }
+          volumeMounts:
+            - { name: scripts, mountPath: /app, readOnly: true }
+            - { name: cache, mountPath: /cache, readOnly: true }
+      volumes:
+        - name: scripts
+          configMap:
+            name: voix-stt-scripts
+        - name: cache
+          hostPath:
+            path: /var/lib/stt
+            type: DirectoryOrCreate
+        # The models' copy the speech bench made (/modeles/voix). Read only by
+        # the preparer; the pod does need the NAS up to be created.
+        - name: nas
+          nfs:
+            server: 172.16.10.65
+            path: /modeles
+            readOnly: true
