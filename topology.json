@@ -46,6 +46,11 @@
       "to": "cluster:k3s"
     },
     {
+      "from": "workload:banc-modeles/banc-voix",
+      "kind": "part-of",
+      "to": "app:banc-modeles"
+    },
+    {
       "from": "workload:banc-modeles/banc-veille",
       "kind": "part-of",
       "to": "app:banc-modeles"
@@ -613,6 +618,16 @@
         ]
       },
       "source": "argocd/apps/banc-modeles.yaml"
+    },
+    {
+      "id": "workload:banc-modeles/banc-voix",
+      "kind": "workload",
+      "label": "banc-voix",
+      "layer": "cluster",
+      "meta": {
+        "kind": "CronJob"
+      },
+      "source": "banc-modeles/cronjob-voix.yaml"
     },
     {
       "id": "workload:banc-modeles/banc-veille",
