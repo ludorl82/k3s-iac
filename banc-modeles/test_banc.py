@@ -13,6 +13,7 @@ import banc  # noqa: E402
 import veille  # noqa: E402
 
 DISCOVERIES = veille.discoveries  # some tests replace it
+VERSION = veille.version_to_measure
 
 
 def tree(*paths):
@@ -88,6 +89,30 @@ class Discovery(unittest.TestCase):
                          ["unsloth/Zed-GGUF"])
 
 
+class Version(unittest.TestCase):
+    def latest(self, tag, image=True, days=1, previous="b13409"):
+        published = (veille.NOW - veille.dt.timedelta(days=days)).isoformat()
+        state = {"moteurs": {"llamacpp": {"version": previous}}} if previous else {}
+        with mock.patch.object(veille, "get_json", lambda *a: {"tag_name": tag, "published_at": published}), \
+                mock.patch.object(veille, "image_exists", lambda i: image), \
+                mock.patch.object(veille, "LAGS", []) as lags:
+            return VERSION("llamacpp", state), len(lags)
+
+    def test_only_numbered_releases(self):
+        self.assertEqual(self.latest("v1.2.0"), ("v1.2.0", 0))
+        self.assertEqual(self.latest("v1.2.0", previous=None), ("v1.2.0", 0))
+        for tag in ("b13692", "v1.0.0-b12359-b1b770d", "v2.0.0-rc1"):
+            self.assertEqual(self.latest(tag), ("b13409", 0))
+
+    def test_a_release_without_an_image_waits_then_says_so(self):
+        self.assertEqual(self.latest("v1.3.0", image=False, previous="v1.2.0"), ("v1.2.0", 0))
+        self.assertEqual(self.latest("v1.3.0", image=False, days=5, previous="v1.2.0"), ("v1.2.0", 1))
+        self.assertEqual(self.latest("v1.2.0", image=False, days=60, previous="v1.2.0"), ("v1.2.0", 0))
+
+    def test_it_reaches_the_public_file(self):
+        self.assertTrue(veille.VERSION_OK.match("v1.2.0"))
+
+
 class Plan(unittest.TestCase):
     def setUp(self):
         veille.version_to_measure = lambda engine, state: "v1"
@@ -96,7 +121,7 @@ class Plan(unittest.TestCase):
 
     def test_four_cards_only_on_request(self):
         _, plan = veille.make_plan({})
-        four = [i["cle"] for i in plan if i["config"]["id"] == "3x3060-1x3050"]
+        four = [i["cle"] for i in plan if i["config"]["id"] == "3x3060-1x3050" and not i.get("contexte")]
         named = {f"llamacpp|v1|{m['id']}|3x3060-1x3050" for m in veille.CATALOG["modeles"]
                  if "3x3060-1x3050" in m.get("configs", [])}
         self.assertEqual(set(four), named)
@@ -110,9 +135,9 @@ class Plan(unittest.TestCase):
     def test_a_trial_is_measured_once(self):
         state = {"mesures": {i["cle"]: "x" for i in veille.make_plan({})[1]}}
         veille.version_to_measure = lambda engine, state: "v2"
-        again = {i["modele"]["id"] for i in veille.make_plan(state)[1]}
-        self.assertFalse(again & {"qwen4-35b-a3b-q6", "qwen38-27b-q6", "hf-new"})
-        self.assertNotIn("3x3060-1x3050", {i["config"]["id"] for i in veille.make_plan(state)[1]})
+        again = [i for i in veille.make_plan(state)[1] if not i.get("contexte")]
+        self.assertFalse({i["modele"]["id"] for i in again} & {"qwen4-35b-a3b-q6", "qwen38-27b-q6", "hf-new"})
+        self.assertNotIn("3x3060-1x3050", {i["config"]["id"] for i in again})
 
 
 class Cache(unittest.TestCase):
@@ -287,9 +312,10 @@ class Contexts(unittest.TestCase):
     def test_plan_is_last_unique_and_done_once(self):
         plan = veille.context_plan("b1", {})
         self.assertEqual(len(plan), len({i["cle"] for i in plan}))
-        self.assertTrue(all(i["modele"].get("reference") for i in plan))
-        self.assertNotIn("3x3060-1x3050", {i["config"]["id"] for i in plan})
-        self.assertEqual([i["contexte"] for i in plan[:3]], [8192, 32768, 131072])
+        self.assertTrue(all(i["modele"].get("reference") or i["modele"].get("contextes") for i in plan))
+        four = [i for i in plan if i["config"]["id"] == "3x3060-1x3050"]
+        self.assertEqual({(i["modele"]["id"], i["kv"]) for i in four}, {("qwen4-35b-a3b-q6", "q8_0")})
+        self.assertEqual([i["contexte"] for i in plan[:4]], [8192, 32768, 131072, 262144])
         state = {}
         for i in plan:
             veille.record(state, [], i, {"statut": "ok"})
@@ -308,6 +334,19 @@ class Contexts(unittest.TestCase):
         self.assertEqual((index, state.get("mesures")), ([], None))
         self.assertEqual((veille.CONTEXT_ROWS[0]["contexte"], veille.CONTEXT_ROWS[0]["ttft_plein_s"]), (32768, 2))
 
+    def test_a_run_made_again_replaces_the_old_one_unless_it_failed(self):
+        def speeds():
+            return [(x["statut"], x["decode_jps"]) for x in veille.CONTEXT_ROWS]
+        veille.record({}, [], self.item(), {"statut": "ok", "perf": {"decode_jps": 3}})
+        veille.record({}, [], self.item(8192), {"statut": "ok", "perf": {"decode_jps": 9}})
+        veille.record({}, [], self.item(), {"statut": "ok", "perf": {"decode_jps": 4}})
+        self.assertEqual(speeds(), [("ok", 9), ("ok", 4)])
+        veille.record({}, [], self.item(), {"statut": "echec"})
+        self.assertEqual(speeds(), [("ok", 9), ("ok", 4), ("echec", None)])
+
+    def test_a_very_long_context_gets_more_time(self):
+        self.assertEqual([veille.minutes_for(self.item(s)) for s in (131072, 262144)], [20, 35])
+
     def test_a_smaller_size_that_did_not_fit_settles_the_larger(self):
         state = {}
         veille.record(state, [], self.item(), {"statut": "ne_rentre_pas"})
@@ -320,12 +359,14 @@ class Contexts(unittest.TestCase):
             return [(i["contexte"], i["kv"]) for i in veille.context_plan("b1", state)
                     if i["modele"]["id"] == "qwen3-8b" and i["config"]["id"] == "1x3060"]
         state = {}
-        for size, status in ((8192, "ok"), (32768, "ne_rentre_pas"), (131072, "contexte_trop_grand")):
+        for size, status in ((8192, "ok"), (32768, "ne_rentre_pas"), (131072, "contexte_trop_grand"),
+                             (262144, "contexte_trop_grand")):
             veille.record(state, [], self.item(size), {"statut": status})
         self.assertEqual(left(state), [(32768, "q8_0")])
         with mock.patch.dict(veille.CONTEXTS, kv_repli=None):
             self.assertEqual(left(state), [])
-        again = next(i for i in veille.context_plan("b1", state) if i["kv"] == "q8_0")
+        again = next(i for i in veille.context_plan("b1", state)
+                     if i["kv"] == "q8_0" and i["modele"]["id"] == "qwen3-8b")
         args = veille.manifest("x", again, "mesure", "f")["spec"]["template"]["spec"]["initContainers"][0]["args"]
         self.assertIn("-ctk q8_0 -ctv q8_0", " ".join(args))
         veille.record(state, [], again, {"statut": "ne_rentre_pas"})

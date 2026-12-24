@@ -16,6 +16,10 @@ All four cards together are a third config, `3x3060-1x3050` (44 GB), marked
 `sur_demande`: only the models that name it in their `configs` are measured on
 it. It is what bob serves the chat with, not a gamer's setup.
 
+llama.cpp is measured on its **numbered releases** (v1.2.0), one every week or
+two, since 2026-12-24 (Ludo). Until then the bench followed the `bNNNNN` builds,
+published at almost every change merged: rows older than that date carry one.
+
 ## How a night goes
 
 ```
@@ -79,10 +83,10 @@ keeps them out of the public file.
 ## Context sizes
 
 Every measurement above runs with 8k of context, almost empty. `contextes` in
-`catalogue.json` adds a second kind of run: the `reference` models, under
-llama.cpp, at 8k, 32k and 128k, with the context **nearly full**. 8k is
-measured again that way on purpose: the three sizes only compare if they are
-filled the same. No suites, no demonstration.
+`catalogue.json` adds a second kind of run: the `reference` models, and those
+with `"contextes": true`, under llama.cpp, at 8k, 32k, 128k and 256k, with the
+context **nearly full**. 8k is measured again that way on purpose: the sizes
+only compare if they are filled the same. No suites, no demonstration.
 
 - One run per model, set of cards and size, not repeated on a new version.
   They come last in the plan, within `mesures_par_nuit`.
@@ -92,7 +96,10 @@ filled the same. No suites, no demonstration.
 - `kv`: precision of the cache, passed to `-ctk` and `-ctv`. `f16` is
   llama.cpp's default, so what the 8k runs always used. `q8_0` takes about
   half the memory; changing the value measures every size again, next to the
-  first ones.
+  first ones. A model's own `kv` wins: the chat's Q6 runs in `q8_0`, as in prod.
+- Above 128k a run gets `minutes_tres_long`: one card needs a quarter of an
+  hour to read 256k once.
+- A run made again replaces its row, unless it failed.
 - `kv_repli`: a size that did not fit is tried once more in that precision, on
   a later night. The public row says which one it is (`cache_kv`). Only the
   memory of the other precision can be computed (q8_0 takes 34 bytes where f16
