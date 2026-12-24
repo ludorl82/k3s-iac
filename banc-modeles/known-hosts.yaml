@@ -1,6 +1,7 @@
 # The hosts the orchestrators dial, each through a forced command: bob (pause /
-# reprise of the chat server, nixos-iac hosts/bob) and luna (emptied for the
-# decision models' bench, nixos-iac hosts/luna).
+# reprise of the chat server, nixos-iac hosts/bob) luna (emptied for the decision
+# models' bench, nixos-iac hosts/luna), and stella and vega (which send luna's
+# guests back, nixos-iac modules/decision-retour.nix).
 apiVersion: v1
 kind: ConfigMap
 metadata:
@@ -10,3 +11,5 @@ data:
   known_hosts: |
     bob.tptpt.in ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIMNryG7MFi9Tnuqrxw8hDfREj4lQ1F3DV9MeNVVJzUlM
     luna.tptpt.in ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIGRPQ/e93ZBA3H6qSw31MbrnkvcRD9XM5DH2v0sgwEBM
+    stella.tptpt.in ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIKNtGTxMdrB/qt3l2MkEEOyE9NsF/ZOEbABdOhrJNQmL
+    vega.tptpt.in ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAILv1x57VylPFJRzcT5+cKChstanYlMZUc1DuF0DQTEge
