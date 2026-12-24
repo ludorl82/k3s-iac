@@ -1,0 +1,100 @@
+# voix: Bob's voice for Home Assistant, made in the house (Ludo chose
+# Qwen3-TTS by ear, 2026-12-23). See README.md.
+#
+# On stella: its RTX 3060 Laptop (6 GB) is free since the relief model left.
+# About 3.3 GB used; a speech-to-text model of 1.4 GB should fit beside it.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: voix
+  namespace: voix
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate  # one card, one host port
+  selector:
+    matchLabels:
+      app: voix
+  template:
+    metadata:
+      labels:
+        app: voix
+    spec:
+      nodeSelector:
+        kubernetes.io/hostname: stella
+      runtimeClassName: nvidia-cdi  # frigate/runtimeclass.yaml
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      initContainers:
+        # Once per change of requirements.txt or of the image, about 40 s;
+        # then the model, about 90 s the first time.
+        - name: preparer
+          image: &image pytorch/pytorch:2.16.0-cuda13.2-cudnn9-runtime
+          command:
+            - bash
+            - -c
+            - |
+              set -euo pipefail
+              if ! cmp -s /app/requirements.txt "$PYTHONUSERBASE/installed.txt"; then
+                rm -rf "$PYTHONUSERBASE"
+                pip install --user --break-system-packages --no-deps --quiet --no-cache-dir \
+                  --no-warn-script-location --root-user-action=ignore -r /app/requirements.txt
+                cp /app/requirements.txt "$PYTHONUSERBASE/installed.txt"
+              fi
+              python3 -u /app/preparer.py
+          env:
+            - { name: PYTHONUSERBASE, value: /cache/deps }
+            - { name: HF_HOME, value: /cache/hf }
+          securityContext: &locked
+            allowPrivilegeEscalation: false
+            capabilities: { drop: [ALL] }
+          resources:
+            requests: { cpu: 100m, memory: 512Mi }
+            limits: { memory: 4Gi }
+          volumeMounts:
+            - { name: scripts, mountPath: /app, readOnly: true }
+            - { name: cache, mountPath: /cache }
+      containers:
+        - name: voix
+          image: *image
+          command: ["python3", "-u", "/app/serveur.py"]
+          env:
+            - { name: PYTHONUSERBASE, value: /cache/deps }
+            - { name: HF_HOME, value: /tmp/hf }
+            - { name: HF_HUB_OFFLINE, value: "1" }
+            - { name: NUMBA_CACHE_DIR, value: /tmp/numba }
+            - { name: VOIX_DEFAUT, value: fr-ca-male }
+            - { name: NVIDIA_VISIBLE_DEVICES, value: all }
+            - { name: NVIDIA_DRIVER_CAPABILITIES, value: "compute,utility" }
+          ports:
+            # hostPort, not a LoadBalancer: the caller's address arrives intact,
+            # and networkpolicy.yaml lets Home Assistant alone in. HA dials
+            # stella.tptpt.in:10200 (172.16.10.98).
+            - { name: wyoming, containerPort: 10200, hostPort: 10200 }
+          # The port opens once the graphs are built: 15 s after the start.
+          startupProbe:
+            tcpSocket: { port: wyoming }
+            periodSeconds: 5
+            failureThreshold: 60
+          readinessProbe:
+            tcpSocket: { port: wyoming }
+            periodSeconds: 10
+          livenessProbe:
+            tcpSocket: { port: wyoming }
+            periodSeconds: 30
+            timeoutSeconds: 5
+          securityContext: *locked
+          resources:
+            requests: { cpu: 200m, memory: 3Gi }
+            limits: { memory: 6Gi }
+          volumeMounts:
+            - { name: scripts, mountPath: /app, readOnly: true }
+            - { name: cache, mountPath: /cache, readOnly: true }
+      volumes:
+        - name: scripts
+          configMap:
+            name: voix-scripts
+        - name: cache
+          hostPath:
+            path: /var/lib/voix
+            type: DirectoryOrCreate
