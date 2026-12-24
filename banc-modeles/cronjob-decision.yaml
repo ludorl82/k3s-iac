@@ -1,0 +1,74 @@
+# The decision models' watch: measures on luna's CPU, at night, the decision
+# models nobody has measured yet (decision-catalogue.json, then what is new
+# on Hugging Face), one disposable Job per model. See README.md, « Decision
+# models ».
+#
+# Apart from banc-veille on purpose: it does not touch bob. Before the first
+# measurement it empties luna over SSH (nixos-iac hosts/luna, decision-ctl):
+# the arcades are shut down and the other guests move to stella or vega.
+# Nothing new = luna is not touched, and it exits in a few seconds.
+#
+# suspend: true - scheduling owned by Cronicle (« Banc d'essai des modèles de
+# décision »): kubectl create job -n banc-modeles --from=cronjob/banc-decision.
+#
+# Secrets (see cronjob.yaml): banc-modeles-s3 for the state and the results,
+# banc-ssh for luna (the key bob already knows, forced there to decision-ctl),
+# banc-ntfy (optional) for the line on Ludo's phone.
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: banc-decision
+  namespace: banc-modeles
+spec:
+  schedule: "15 1 * * *"
+  suspend: true
+  concurrencyPolicy: Forbid
+  successfulJobsHistoryLimit: 3
+  failedJobsHistoryLimit: 3
+  jobTemplate:
+    spec:
+      backoffLimit: 0
+      # Three live moves at most, then six models of 45 minutes at most
+      # (decision-catalogue.json), usually a few minutes each.
+      activeDeadlineSeconds: 18000
+      template:
+        spec:
+          serviceAccountName: banc-veille
+          restartPolicy: Never
+          containers:
+            - name: veille
+              image: alpine:3.24
+              command:
+                - sh
+                - -c
+                - |
+                  set -eu
+                  apk add --no-cache python3 aws-cli openssh-client > /dev/null
+                  exec python3 -u /banc/veille_decision.py
+              env:
+                - name: BANC_BUCKET
+                  value: banc-modeles-telepitpit-com
+                - name: BANC_NTFY_URL
+                  value: http://ntfy.ntfy.svc.cluster.local/banc
+                - name: BANC_NTFY_TOKEN
+                  valueFrom: { secretKeyRef: { name: banc-ntfy, key: token, optional: true } }
+                - name: AWS_ACCESS_KEY_ID
+                  valueFrom: { secretKeyRef: { name: banc-modeles-s3, key: AWS_ACCESS_KEY_ID } }
+                - name: AWS_SECRET_ACCESS_KEY
+                  valueFrom: { secretKeyRef: { name: banc-modeles-s3, key: AWS_SECRET_ACCESS_KEY } }
+                - name: AWS_REGION
+                  valueFrom: { secretKeyRef: { name: banc-modeles-s3, key: AWS_REGION } }
+              resources:
+                requests: { cpu: 50m, memory: 128Mi }
+                limits: { memory: 512Mi }
+              volumeMounts:
+                - { name: scripts, mountPath: /banc, readOnly: true }
+                - { name: ssh, mountPath: /etc/banc-ssh, readOnly: true }
+                - { name: hotes, mountPath: /etc/banc-hotes, readOnly: true }
+          volumes:
+            - name: scripts
+              configMap: { name: banc-scripts }
+            - name: ssh
+              secret: { secretName: banc-ssh, defaultMode: 0400 }
+            - name: hotes
+              configMap: { name: banc-hotes }

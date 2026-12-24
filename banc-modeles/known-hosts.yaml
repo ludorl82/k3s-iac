@@ -1,5 +1,6 @@
-# bob's host key, the only host the orchestrator dials (pause / reprise of
-# the host's chat server, forced command in nixos-iac hosts/bob).
+# The hosts the orchestrators dial, each through a forced command: bob (pause /
+# reprise of the chat server, nixos-iac hosts/bob) and luna (emptied for the
+# decision models' bench, nixos-iac hosts/luna).
 apiVersion: v1
 kind: ConfigMap
 metadata:
@@ -8,3 +9,4 @@ metadata:
 data:
   known_hosts: |
     bob.tptpt.in ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIMNryG7MFi9Tnuqrxw8hDfREj4lQ1F3DV9MeNVVJzUlM
+    luna.tptpt.in ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIGRPQ/e93ZBA3H6qSw31MbrnkvcRD9XM5DH2v0sgwEBM

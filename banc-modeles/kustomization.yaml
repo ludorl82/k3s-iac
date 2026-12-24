@@ -13,6 +13,7 @@ resources:
   - known-hosts.yaml
   - cronjob.yaml
   - cronjob-voix.yaml
+  - cronjob-decision.yaml
 
 configMapGenerator:
   - name: banc-scripts
@@ -35,6 +36,10 @@ configMapGenerator:
       - tts.py
       - tts-catalogue.json
       - tts-phrases.json
+      # The decision models' bench, and its own watch (cronjob-decision.yaml).
+      - veille_decision.py
+      - decision.py
+      - decision-catalogue.json
 
 generatorOptions:
   disableNameSuffixHash: true

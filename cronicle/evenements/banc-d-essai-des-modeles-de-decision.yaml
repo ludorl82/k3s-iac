@@ -1,0 +1,45 @@
+# Cronicle event. THE SOURCE IS HERE: a change made in Cronicle's UI
+# without going through this file is drift, reported every day by
+# « Cronicle Drift Check » (cronicle/cronicle-iac.py). See cronicle/README.md.
+id: emxbancdeci1
+title: "Banc d'essai des modèles de décision"
+category: Maintenance
+enabled: 1
+timing:
+  hours:
+  - 1
+  minutes:
+  - 15
+timezone: "America/Toronto"
+target: main
+plugin: shellplug
+timeout: 18600
+catch_up: 0
+max_children: 1
+notes: |-
+  Banc d'essai des modèles de décision sur le processeur de luna, la nuit. Ne touche pas à bob : il peut rouler en même temps que « Banc d'essai des modèles ».
+
+  Lance le CronJob suspendu banc-decision (namespace banc-modeles), attend, journalise, supprime le Job.
+  Rien de neuf (decision-catalogue.json, Hugging Face, version de llama.cpp, version des questions) = fin en quelques secondes, luna n'est pas touchée.
+  Sinon : luna est vidée d'abord (les arcades sont arrêtées, les autres VM partent vers stella ou vega, rien n'est ramené), puis au plus six modèles par nuit, 45 min chacun au plus.
+  Rouge = un modèle du catalogue sans mesure, une copie au NAS ratée, ou luna pas prête (une arcade qui ne s'arrête pas). Un modèle découvert qui ne se charge pas est un résultat.
+  Résultats : s3://banc-modeles-telepitpit-com (decision-index.json, decision-etat.json) ; une ligne ntfy (sujet banc) par modèle mesuré. Les modèles du catalogue sont gardés sur le NAS ; luna ne garde rien.
+  Limite de 5 h 10 : au-dessus du Job (5 h).
+  Manifestes : k3s-iac banc-modeles/ (README, cronjob-decision.yaml) ; commande sur luna : nixos-iac hosts/luna (decision-ctl). Créé le 2026-12-24.
+params:
+  script: |-
+    #!/bin/sh
+    set -e
+    JOB=decision-$(date +%s)
+    kubectl create job "$JOB" --from=cronjob/banc-decision -n banc-modeles
+    for i in $(seq 1 1830); do
+      STATUS=$(kubectl get job "$JOB" -n banc-modeles -o jsonpath='{.status.succeeded}{.status.failed}')
+      [ -n "$STATUS" ] && break
+      sleep 10
+    done
+    kubectl logs job/"$JOB" -n banc-modeles || true
+    SUCCEEDED=$(kubectl get job "$JOB" -n banc-modeles -o jsonpath='{.status.succeeded}')
+    kubectl delete job "$JOB" -n banc-modeles --ignore-not-found
+    [ "$SUCCEEDED" = "1" ]
+  annotate: 1
+  json: 0

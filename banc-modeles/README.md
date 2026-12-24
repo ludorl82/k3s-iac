@@ -373,3 +373,59 @@ VRAM, scores). It is the only source for Bob's article (Le fil de Bob):
 The alerts (Kuma push message, ntfy summary) and the values stored in S3 and
 in the public file stay in French; the code, its comments and its logs are in
 English.
+
+## Decision models
+
+A decision model writes no text: llama-server (v1.2.0 and later) gives it
+typed questions about a « state » through `POST /v1/systemone` and returns
+probabilities. The chat bench cannot measure one (501 on a chat request), so
+they have a bench of their own, **on luna's CPU, at night**.
+
+- `decision-catalogue.json`: the models, the watch's settings, and the cases
+  (`questions`), written from uses in the lab: routing a voice command,
+  sorting the morning's alerts, spotting a sensitive exchange, the yes/no half
+  of the night's verdicts.
+- `veille_decision.py` (CronJob `banc-decision`, suspended, started by the
+  Cronicle event « Banc d'essai des modèles de décision »): measures what was
+  not measured yet with the current llama.cpp (the version the chat bench
+  settled on) and the current `questions.version`. The catalogue first, then
+  one model a run found on Hugging Face (tag `decision-model`, GGUF, files
+  that fit in luna's RAM).
+- `decision.py`: the Job of one model, image
+  `ghcr.io/ggml-org/llama.cpp:full-<version>` (python and `/app/llama-server`).
+  Per use: right answers, median time of a decision, mean probability given to
+  right and to wrong answers.
+
+**luna is emptied first.** With something to measure, the watch runs
+`preparer` on luna over SSH (nixos-iac `hosts/luna`, `decision-ctl`, forced
+command of the bench's key): the arcades are shut down, every other guest
+moves live to stella or vega. Nothing is moved back. An arcade that will not
+stop: nothing runs, the event is red. A guest that could not move stays, and
+the results name it (`voisins`). Nothing new: luna is not touched.
+
+**Where the models are.** The NAS first (`/modeles/gguf/<repo>/`, the chat
+bench's archive and its `max_go`), then Hugging Face. A model of the catalogue
+(`garder`) is copied to the NAS after its run; a discovered one is not. Every
+run ends by emptying luna's cache (`/var/lib/banc-decision`): the node keeps
+nothing, so there is no cleanup to schedule.
+
+State in the bucket: `decision-etat.json`, `decision-index.json`. Red in
+Cronicle: a model of the catalogue without a measurement, a kept model the NAS
+did not take, or luna not prepared.
+
+First figures, by hand, 2026-12-24, luna with its guests still there, 6
+threads, 53 cases:
+
+| Model | Size | Routing /21 | Alerts /12 | Sensitive /12 | Verdicts /8 | All /53 | Median |
+|---|---|---|---|---|---|---|---|
+| kev-4b (Q4_K_M) | 3.0 GB | 19 | 10 | 11 | 7 | 47 | 0.9 s |
+| kev-9b (Q4_K_M) | 6.4 GB | 16 | 11 | 11 | 7 | 45 | 1.7 s |
+| d1-2b (Q8_0) | 1.9 GB | 16 | 11 | 11 | 7 | 45 | 0.5 s |
+| clef-flash (Q4_K_M) | 6.7 GB | 17 | 7 | 12 | 7 | 43 | 4.5 s |
+| kev-0.8b (Q8_0) | 0.8 GB | 14 | 8 | 8 | 5 | 35 | 0.3 s |
+| d1-omni-600m (Q8_0) | 0.4 GB | 13 | 7 | 6 | 7 | 33 | 0.15 s |
+| laya (Q8_0) | 0.5 GB | 7 | 8 | 6 | 5 | 26 | 0.2 s |
+
+Limits: the expected answers are one person's judgement, 8 to 21 cases a use
+say little, and the same cases were not put to a chat model. Not built yet: a
+Kuma monitor, a page on the site.

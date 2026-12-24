@@ -26,6 +26,7 @@ configMapGenerator:
       - evenements/architecture-refresh-prod.yaml
       - evenements/banc-d-essai-de-la-voix.yaml
       - evenements/banc-d-essai-des-modeles.yaml
+      - evenements/banc-d-essai-des-modeles-de-decision.yaml
       - evenements/bob-persona-drift.yaml
       - evenements/certificat-automatron.yaml
       - evenements/cronicle-drift-check.yaml
