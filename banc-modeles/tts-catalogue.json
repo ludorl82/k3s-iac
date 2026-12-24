@@ -18,6 +18,13 @@
       "deps": ["qwen-tts==0.1.1"], "apt": ["sox"], "note": "Apache 2.0, jeton fr-ca" },
     { "id": "qwen3-tts-0.6b", "adaptateur": "qwen3", "depot": "Qwen/Qwen3-TTS-12Hz-0.6B-Base",
       "revision": "5d83992436eae1d760afd27aff78a71d676296fc", "langue": "French",
-      "deps": ["qwen-tts==0.1.1"], "apt": ["sox"], "note": "la base de Trelis, sans jeton d'accent : le témoin" }
+      "deps": ["qwen-tts==0.1.1"], "apt": ["sox"], "note": "la base de Trelis, sans jeton d'accent : le témoin" },
+    { "id": "trelis-streaming-1-rapide", "adaptateur": "faster-qwen3", "depot": "Trelis/streaming-text-to-speech-1",
+      "revision": "f5d1e571fd47726334678b5ac856e8992f6d8ed1", "langue": "fr-ca",
+      "decodeur": "Qwen/Qwen3-TTS-12Hz-0.6B-Base", "decodeur_revision": "5d83992436eae1d760afd27aff78a71d676296fc",
+      "deps": ["faster-qwen3-tts==0.5.4", "transformers==5.15.1"], "apt": ["sox"], "note": "les mêmes poids par faster-qwen3-tts (graphes CUDA), en continu" },
+    { "id": "qwen3-tts-0.6b-rapide", "adaptateur": "faster-qwen3", "depot": "Qwen/Qwen3-TTS-12Hz-0.6B-Base",
+      "revision": "5d83992436eae1d760afd27aff78a71d676296fc", "langue": "French",
+      "deps": ["faster-qwen3-tts==0.5.4", "transformers==5.15.1"], "apt": ["sox"], "note": "le témoin, par faster-qwen3-tts, en continu" }
   ]
 }

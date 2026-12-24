@@ -92,6 +92,8 @@ class Synthesis(unittest.TestCase):
             self.assertIn(m["adaptateur"], tts.ENGINES)
             self.assertTrue(all("==" in d for d in m["deps"]))
         self.assertEqual(len({s["id"] for s in sentences}), len(sentences))
+        # An engine that speaks in one piece is heard when it is done.
+        self.assertEqual(tts.spoken(([0.0], 24000), 1, clock=lambda: 3), ([0.0], 24000, 2))
         said = {s["id"]: tts.spell(s["texte"]) for s in sentences}
         self.assertEqual(said["t05"], "Le prochain autobus passe à sept heures quarante-deux, t'as le temps de finir ton café.")
         self.assertEqual(said["t21"], "Ça coûte quatre-vingt-dix-sept dollars et trente-cinq, taxes incluses.")
