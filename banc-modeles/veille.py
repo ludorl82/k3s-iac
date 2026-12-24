@@ -791,6 +791,88 @@ STATUS_LABELS = {"ne_rentre_pas": "n'entre pas", "trop_gros": "trop gros", "eche
                  "introuvable": "introuvable", "non_supporte": "non pris en charge par le moteur"}
 
 
+# A model's official name and its page: what the author publishes it under on
+# Hugging Face. Letters as the author wrote them, nothing else.
+OFFICIAL_NAME_OK = re.compile(r"^[A-Za-z0-9][A-Za-z0-9 ._-]{0,80}$")
+REPO_OK = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,95}/[A-Za-z0-9][A-Za-z0-9._-]{0,95}$")
+
+
+def official(repo):
+    """The official name of the model a GGUF repo holds, and the repo of its
+    author: Hugging Face names the model a quantization was made from
+    (« baseModels »). unsloth/Qwen3.8-27B-GGUF → Qwen3.8-27B, Qwen/Qwen3.8-27B.
+    Without one, the repo is the author's own: its name, without « -GGUF »."""
+    info = get_json(f"https://huggingface.co/api/models/{urllib.parse.quote(repo)}?expand[]=baseModels")
+    bases = [b.get("id") for b in (info.get("baseModels") or {}).get("models") or [] if b.get("id")]
+    base = bases[0] if bases else repo
+    return {"nom": re.sub(r"(?i)-gguf$", "", base.split("/")[-1]), "depot": base}
+
+
+def gguf_repo(model_id, rows):
+    """The Hugging Face repo a model was measured from: the catalogue's, else
+    the one its latest results recorded (a discovered model is in no catalogue)."""
+    for m in CATALOG["modeles"]:
+        if m["id"] == model_id and "llamacpp" in m:
+            return m["llamacpp"].rsplit(":", 1)[0]
+    files = [r["fichier"] for r in sorted(rows, key=lambda r: str(r.get("date", "")), reverse=True)
+             if r.get("modele") == model_id and r.get("moteur") == "llamacpp" and r.get("fichier")]
+    for key in files[:3]:
+        source = (s3_read(key, {}).get("modele") or {}).get("llamacpp")
+        if source:
+            return source.rsplit(":", 1)[0]
+    return None
+
+
+def model_names(index):
+    """{model id: {nom, depot}} for every published model, kept in the bucket
+    (modeles.json) so Hugging Face is asked once per model: the night a model
+    is first published, discovered or named in the catalogue alike. A « nom »
+    in the catalogue wins over Hugging Face's. A name that cannot be read is
+    asked again the next night, and says so (LAGS)."""
+    known = s3_read("modeles.json", {})
+    before = json.dumps(known, sort_keys=True)
+    rows = index + CONTEXT_ROWS
+    for model_id in sorted({r["modele"] for r in rows if public_row(r) or public_context_row(r)}):
+        if model_id not in known:
+            repo = gguf_repo(model_id, rows)
+            if not repo:
+                log(f"{model_id}: no Hugging Face repo on record, no official name")
+                continue
+            try:
+                known[model_id] = official(repo)
+                time.sleep(1)       # dozens of models the first night: stay under the anonymous limit
+            except (OSError, ValueError) as e:
+                log(f"{model_id}: official name unknown ({repo}): {e!r}")
+                if getattr(e, "code", None) == 429:
+                    break           # asked too much tonight: the rest the next night
+                # A repo deleted or closed since stays so: not worth a red night.
+                if getattr(e, "code", None) not in (401, 403, 404):
+                    LAGS.append(f"nom officiel de {model_id} illisible")
+                continue
+        entry = next((m for m in CATALOG["modeles"] if m["id"] == model_id), {})
+        if entry.get("nom"):
+            known[model_id]["nom"] = entry["nom"]
+    if json.dumps(known, sort_keys=True) != before:
+        s3_write("modeles.json", known)
+    return known
+
+
+def public_names(known):
+    """modeles.json → the public file's « modeles », under the public ids
+    (without « hf- »). Same rule as the rows: a value that does not look like
+    a name or a repo is dropped, never passed through."""
+    out = {}
+    for model_id, v in sorted(known.items()):
+        public_id = str(model_id).removeprefix("hf-")
+        if (not NAME_OK.match(public_id) or is_excluded(str(model_id)) or not isinstance(v, dict)
+                or not OFFICIAL_NAME_OK.match(str(v.get("nom", "")))):
+            continue
+        out[public_id] = {"nom": v["nom"]}
+        if REPO_OK.match(str(v.get("depot", ""))):
+            out[public_id]["depot"] = v["depot"]
+    return out
+
+
 def is_excluded(model_id):
     """A test model (ggml-org « spec-for-testing ») is not a result."""
     return any(re.search(x, model_id) for x in CATALOG["decouverte"].get("exclure", []))
@@ -870,12 +952,22 @@ def publish(index):
     if not target or PLAN_ONLY:
         return True
     rows = [x for x in (public_row(r) for r in index) if x]
+    # The names never cost the night its figures: at worst, none tonight.
+    try:
+        names = public_names(model_names(index))
+    except Exception as e:      # noqa: BLE001
+        log(f"official names: {e!r}")
+        LAGS.append("noms officiels des modèles non publiés")
+        names = {}
+    contexts = [x for x in (public_context_row(r) for r in CONTEXT_ROWS) if x]
+    shown = {r["modele"] for r in rows + contexts}
     generated = dt.datetime.now(dt.timezone.utc).isoformat(timespec="seconds")
     public = {"schema": 1, "genere": generated,
               "configs": {c["id"]: c["libelle"] for c in CATALOG["configs"]},
               "tests": SUITES,
+              "modeles": {k: v for k, v in names.items() if k in shown},
               "mesures": rows,
-              "contextes": [x for x in (public_context_row(r) for r in CONTEXT_ROWS) if x]}
+              "contextes": contexts}
     body = json.dumps(public, ensure_ascii=False)
     if not upload_r2(body):
         return False

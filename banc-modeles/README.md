@@ -253,6 +253,17 @@ After a night with measurements (a night with nothing new says nothing):
   back through its public address after the upload: a failed upload turns
   monitor 87 red. `python3 /banc/veille.py --publier` rebuilds it from
   `index.json`.
+- **The official names**, `modeles` in the public file: for each published
+  model, the name its author gives it and the author's Hugging Face repo
+  (`qwen38-27b` → `Qwen3.8-27B`, `Qwen/Qwen3.8-27B`). The site shows the
+  bench's id wherever figures compare and the official name once, on the
+  model's page. The bench asks Hugging Face which model the GGUF repo was
+  quantized from (`baseModels`), once per model, the first night it is
+  published, discovered or named in the catalogue alike, and keeps the answer
+  in `modeles.json` in the bucket. A `"nom"` on a model in `catalogue.json`
+  wins over Hugging Face's. A name that cannot be read is asked again the
+  next night and turns monitor 87 red (« nom officiel de … illisible »); a
+  rate limit just postpones the rest.
 
 `decouverte.exclure` in `catalogue.json` filters out test models (ggml-org
 publishes `spec-for-testing` for its CI): never discovered, never published.

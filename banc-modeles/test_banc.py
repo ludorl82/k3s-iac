@@ -66,6 +66,80 @@ class Quantization(unittest.TestCase):
             self.assertNotIn("quant", veille.public_row({**row, "quant": q}))
 
 
+class OfficialNames(unittest.TestCase):
+    ROW = {"date": "2026-12-22T05:00:12+00:00", "moteur": "llamacpp", "version": "b13409",
+           "config": "3x3060", "statut": "ok"}
+
+    def names(self, index, bucket, hf):
+        """model_names over a fake bucket and a fake Hugging Face: (names, what was written, lags)."""
+        written = {}
+
+        def answer(url):
+            repo = veille.urllib.parse.unquote(url.split("/api/models/")[1].split("?")[0])
+            if isinstance(hf.get(repo), Exception) or repo not in hf:
+                raise hf.get(repo) or veille.urllib.error.HTTPError(url, 404, "gone", {}, None)
+            return {"baseModels": {"models": [{"id": b} for b in hf[repo]]}}
+        with mock.patch.object(veille, "s3_read", lambda key, default: bucket.get(key, default)), \
+                mock.patch.object(veille, "s3_write", written.__setitem__), \
+                mock.patch.object(veille, "get_json", answer), \
+                mock.patch.object(veille, "CONTEXT_ROWS", []), \
+                mock.patch.object(veille.time, "sleep", lambda s: None), \
+                mock.patch.object(veille, "LAGS", []) as lags:
+            return veille.model_names(index), written, list(lags)
+
+    def test_the_name_is_the_one_of_the_model_the_gguf_was_made_from(self):
+        index = [{**self.ROW, "modele": "qwen38-27b"}]
+        names, written, lags = self.names(index, {}, {"unsloth/Qwen3.8-27B-GGUF": ["Qwen/Qwen3.8-27B"]})
+        self.assertEqual(names, {"qwen38-27b": {"nom": "Qwen3.8-27B", "depot": "Qwen/Qwen3.8-27B"}})
+        self.assertEqual(written, {"modeles.json": names})
+        self.assertEqual(lags, [])
+
+    def test_a_repo_of_the_author_keeps_its_own_name(self):
+        with mock.patch.object(veille, "get_json", lambda url: {}):
+            self.assertEqual(veille.official("ibm-granite/granite-4.2-8b-GGUF"),
+                             {"nom": "granite-4.2-8b", "depot": "ibm-granite/granite-4.2-8b-GGUF"})
+
+    def test_a_discovered_model_is_found_through_its_result(self):
+        index = [{**self.ROW, "modele": "hf-flint", "fichier": "resultats/x.json"}]
+        bucket = {"resultats/x.json": {"modele": {"id": "hf-flint", "llamacpp": "ggml-org/Flint-GGUF:Q4_K_M"}}}
+        names, _, _ = self.names(index, bucket, {"ggml-org/Flint-GGUF": ["acme/Flint"]})
+        self.assertEqual(names["hf-flint"], {"nom": "Flint", "depot": "acme/Flint"})
+        self.assertEqual(veille.public_names(names), {"flint": {"nom": "Flint", "depot": "acme/Flint"}})
+
+    def test_a_known_name_is_not_asked_again(self):
+        index = [{**self.ROW, "modele": "qwen38-27b"}]
+        known = {"qwen38-27b": {"nom": "Qwen3.8-27B", "depot": "Qwen/Qwen3.8-27B"}}
+        names, written, lags = self.names(index, {"modeles.json": dict(known)}, {})
+        self.assertEqual((names, written, lags), (known, {}, []))
+
+    def test_an_unreadable_name_waits_for_the_next_night(self):
+        index = [{**self.ROW, "modele": "qwen38-27b"}]
+        names, written, lags = self.names(index, {}, {"unsloth/Qwen3.8-27B-GGUF": OSError("timeout")})
+        self.assertEqual((names, written), ({}, {}))
+        self.assertEqual(lags, ["nom officiel de qwen38-27b illisible"])
+        # A repo that is gone will not come back: no red night for it.
+        self.assertEqual(self.names(index, {}, {})[2], [])
+
+    def test_a_rate_limit_ends_the_asking_for_tonight(self):
+        index = [{**self.ROW, "modele": m} for m in ("gemma3-12b", "qwen38-27b")]
+        limit = veille.urllib.error.HTTPError("u", 429, "slow down", {}, None)
+        names, _, lags = self.names(index, {}, {"unsloth/gemma-3-12b-it-GGUF": limit,
+                                                "unsloth/Qwen3.8-27B-GGUF": ["Qwen/Qwen3.8-27B"]})
+        self.assertEqual((names, lags), ({}, []))
+
+    def test_the_catalogue_may_name_a_model_itself(self):
+        index = [{**self.ROW, "modele": "qwen38-27b"}]
+        model = next(m for m in veille.CATALOG["modeles"] if m["id"] == "qwen38-27b")
+        with mock.patch.dict(model, nom="Qwen 3.8 27B"):
+            names, _, _ = self.names(index, {}, {"unsloth/Qwen3.8-27B-GGUF": ["Qwen/Qwen3.8-27B"]})
+        self.assertEqual(names["qwen38-27b"], {"nom": "Qwen 3.8 27B", "depot": "Qwen/Qwen3.8-27B"})
+
+    def test_only_what_looks_like_a_name_is_published(self):
+        known = {"a": {"nom": "<script>", "depot": "o/r"}, "b": {"nom": "Good-1.5", "depot": "not a repo"},
+                 "c": "x", "hf-d": {"nom": "D 2", "depot": "o/D-2"}, "E": {"nom": "E"}}
+        self.assertEqual(veille.public_names(known), {"b": {"nom": "Good-1.5"}, "d": {"nom": "D 2", "depot": "o/D-2"}})
+
+
 class Discovery(unittest.TestCase):
     def find(self, repos, state=None):
         """repos: (id, parameters) or (id, parameters, more fields)."""
