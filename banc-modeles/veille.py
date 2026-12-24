@@ -165,7 +165,10 @@ def discoveries(state):
     # repo that shares its id with a measured model (unsloth and ggml-org both
     # publish Muse-Glimmer) took the night's only place and nothing was run.
     named = {m["llamacpp"].split(":")[0] for m in CATALOG["modeles"] if "llamacpp" in m}
-    taken = {m["id"] for m in CATALOG["modeles"]} | {k.split("|")[2] for k in state.get("mesures", {})}
+    # Without « hf- »: the catalogue's own names do not carry it, and another
+    # author's Qwen4-35B-A3B is still the model the bench already follows.
+    taken = {i.removeprefix("hf-") for i in [m["id"] for m in CATALOG["modeles"]]
+             + [k.split("|")[2] for k in state.get("mesures", {})]}
     excluded = [re.compile(x) for x in d.get("exclure", [])]
     found = []
     for author in d["auteurs"]:
@@ -176,7 +179,8 @@ def discoveries(state):
             created = dt.datetime.fromisoformat(m["createdAt"].replace("Z", "+00:00"))
             params = (m.get("gguf") or {}).get("total") or 0
             model_id = "hf-" + m["id"].split("/")[-1].lower().removesuffix("-gguf")
-            if (m["id"] in seen or m["id"] in named or model_id in taken or any(x.search(m["id"]) for x in excluded)
+            if (m["id"] in seen or m["id"] in named or model_id.removeprefix("hf-") in taken
+                    or any(x.search(m["id"]) for x in excluded)
                     or NOW - created > dt.timedelta(days=d["age_max_jours"])
                     # No maximum here: this count includes the n-gram table,
                     # which stays in RAM (56 G for Qwen4-35B). placement()

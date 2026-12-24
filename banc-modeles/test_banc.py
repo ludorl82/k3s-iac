@@ -83,6 +83,7 @@ class Discovery(unittest.TestCase):
 
     def test_a_catalogue_model_is_not_discovered(self):
         self.assertEqual(self.find([("google/gemma-4-12B-it-qat-q4_0-gguf", 12e9),
+                                    ("ggml-org/Qwen4-35B-A3B-GGUF", 56e9),
                                     ("unsloth/Zed-GGUF", 8e9)]), ["unsloth/Zed-GGUF"])
 
     def test_drafts_and_tiny_models_are_left_out(self):
