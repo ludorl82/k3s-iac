@@ -1,0 +1,47 @@
+# Cronicle event. THE SOURCE IS HERE: a change made in Cronicle's UI
+# without going through this file is drift, reported every day by
+# « Cronicle Drift Check » (cronicle/cronicle-iac.py). See cronicle/README.md.
+id: emxbancvoix1
+title: "Banc d'essai de la voix"
+category: Maintenance
+enabled: 1
+timing:
+  hours:
+  - 0
+  - 6
+  - 12
+  - 18
+  minutes:
+  - 30
+timezone: "America/Toronto"
+target: main
+plugin: shellplug
+timeout: 3300
+catch_up: 0
+max_children: 1
+notes: |-
+  Banc d'essai de la transcription sur la RTX 3050 de vega, à côté de sa charge habituelle. Rien n'est arrêté pour lui : il roule de jour comme de nuit, et en même temps que « Banc d'essai des modèles » (bob).
+
+  Lance le CronJob suspendu banc-voix (namespace banc-modeles), attend, journalise, supprime le Job.
+  Rien de neuf (stt-catalogue.json, Hugging Face) = fin en quelques secondes. Sinon : au plus deux mesures par passe, 20 min chacune au plus.
+  Rouge = un modèle du catalogue sans mesure, ou un problème du banc. Un modèle découvert qui ne se charge pas est un résultat.
+  Résultats : s3://banc-modeles-telepitpit-com (voix-index.json, voix-etat.json) ; une ligne ntfy (sujet banc) par modèle mesuré.
+  Limite de 55 min : au-dessus du Job (50 min) et de la boucle du script (52 min).
+  Manifestes : k3s-iac banc-modeles/ (README, cronjob-voix.yaml). Créé le 2026-12-24, détaché de « Banc d'essai des modèles ».
+params:
+  script: |-
+    #!/bin/sh
+    set -e
+    JOB=voix-$(date +%s)
+    kubectl create job "$JOB" --from=cronjob/banc-voix -n banc-modeles
+    for i in $(seq 1 312); do
+      STATUS=$(kubectl get job "$JOB" -n banc-modeles -o jsonpath='{.status.succeeded}{.status.failed}')
+      [ -n "$STATUS" ] && break
+      sleep 10
+    done
+    kubectl logs job/"$JOB" -n banc-modeles || true
+    SUCCEEDED=$(kubectl get job "$JOB" -n banc-modeles -o jsonpath='{.status.succeeded}')
+    kubectl delete job "$JOB" -n banc-modeles --ignore-not-found
+    [ "$SUCCEEDED" = "1" ]
+  annotate: 1
+  json: 0

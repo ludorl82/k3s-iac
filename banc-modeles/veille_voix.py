@@ -1,16 +1,22 @@
-"""The speech side of the night watch (veille.py calls step()).
+"""The speech bench's own watch (CronJob banc-voix).
+
+Started by Cronicle (« Banc d'essai de la voix »), on its own schedule: it
+shares nothing with the chat bench but the bucket, the NAS and the helpers of
+veille.py. It can run while the chat bench does, and by day.
 
 Measures, on a node whose card has room next to its usual load (vega), the
 speech-to-text models nobody has measured yet: those of stt-catalogue.json
 first, then what is new on Hugging Face. One Job per model (voix-job.json,
-stt.py inside). Nothing stops for it, and a failure here never stops the chat
-bench: step() catches everything.
+stt.py inside). Nothing stops for it.
 
 The models and the clips are kept on the NAS and taken from there first, and
 the node's cache cleans itself (voix_cache.py).
 
 State in the bench's bucket: voix-etat.json (what was tried) and
 voix-index.json (every result).
+
+`python3 veille_voix.py` is a run of the watch; `--plan` tells what it would
+measure, without writing or starting anything.
 """
 import datetime as dt
 import hashlib
@@ -112,61 +118,73 @@ def line(r):
             f"{r['vram_pic_mio'] / 1024:.1f} Go".replace(".", ","))
 
 
-def step(v):
-    """v is the veille module: its log, its S3, its Kubernetes client."""
+def run(v):
+    """One run of the watch; returns the results of the Jobs it ran.
+    v is the veille module: its log, its S3, its Kubernetes client."""
+    cat = catalogue()
+    state = v.s3_read("voix-etat.json", {})
     try:
-        cat = catalogue()
-        state = v.s3_read("voix-etat.json", {})
-        try:
-            found = discoveries(cat, state, v.get_json, v.NOW)
-        except Exception as e:  # Hugging Face down: the catalogue is still measured
-            v.log(f"speech: discovery failed: {e!r}")
-            found = []
-        todo = plan(cat, state, found)
-        for m in todo:
-            v.log(f"speech, planned: {m['id']} ({m['depot']})")
-        watch = cat["veille"]
-        if v.PLAN_ONLY:
-            return []
-        nas = bool(archive()) and v.nas_answers()
-        if not todo:
-            # Every run cleans the node's cache; on quiet weeks, a run for that alone.
-            last = state.get("menage", "")
-            if not last or v.NOW - dt.datetime.fromisoformat(last) > dt.timedelta(days=watch["menage_jours"]):
-                r = v.run_job_raw(manifest({"id": "menage", "revision": ""}, "", watch["noeud"], v.NOW, nas, mode="menage"),
-                                  "STT-RESULTAT ") or {}
-                v.log(f"speech, cleanup: {json.dumps(r, ensure_ascii=False)}")
-                if r.get("statut") == "ok":
-                    state["menage"] = v.NOW.isoformat(timespec="seconds")
-                    v.s3_write("voix-etat.json", state)
-            return []
-        index, night = v.s3_read("voix-index.json", []), []
-        for m in todo:
-            job = manifest(m, watch["jeu"], watch["noeud"], v.NOW, nas)
-            r = v.run_job_raw(job, "STT-RESULTAT ") or {"modele": m["id"], "depot": m["depot"], "jeu": watch["jeu"],
-                                                         "statut": "echec", "erreur": "aucun résultat dans le journal"}
-            r["date"] = v.NOW.isoformat(timespec="seconds")
-            v.log(f"speech: {line(r)}")
-            index.append(r)
-            night.append(r)
-            state.setdefault("mesures", {})[key(m, watch["jeu"])] = {"date": r["date"], "statut": r.get("statut")}
-            state["menage"] = r["date"]
-            if m.get("decouvert"):
-                state.setdefault("decouverts", {})[m["depot"]] = r["date"]
-            v.s3_write("voix-index.json", index)
-            v.s3_write("voix-etat.json", state)
-        v.notify(f"Banc de transcription : {len(night)} modèle{'s' if len(night) > 1 else ''} cette nuit",
-                 "\n".join(line(r) for r in night))
-        return night
-    except Exception as e:
-        v.log(f"speech: step failed, the chat bench goes on: {e!r}")
+        found = discoveries(cat, state, v.get_json, v.NOW)
+    except Exception as e:  # Hugging Face down: the catalogue is still measured
+        v.log(f"speech: discovery failed: {e!r}")
+        found = []
+    todo = plan(cat, state, found)
+    for m in todo:
+        v.log(f"speech, planned: {m['id']} ({m['depot']})")
+    watch = cat["veille"]
+    if v.PLAN_ONLY:
         return []
+    nas = bool(archive()) and v.nas_answers()
+    if not todo:
+        # Every run cleans the node's cache; on quiet weeks, a run for that alone.
+        last = state.get("menage", "")
+        if not last or v.NOW - dt.datetime.fromisoformat(last) > dt.timedelta(days=watch["menage_jours"]):
+            r = v.run_job_raw(manifest({"id": "menage", "revision": ""}, "", watch["noeud"], v.NOW, nas, mode="menage"),
+                              "STT-RESULTAT ") or {}
+            v.log(f"speech, cleanup: {json.dumps(r, ensure_ascii=False)}")
+            if r.get("statut") == "ok":
+                state["menage"] = v.NOW.isoformat(timespec="seconds")
+                v.s3_write("voix-etat.json", state)
+        else:
+            v.log("speech: nothing new")
+        return []
+    index, results = v.s3_read("voix-index.json", []), []
+    for m in todo:
+        job = manifest(m, watch["jeu"], watch["noeud"], v.NOW, nas)
+        r = v.run_job_raw(job, "STT-RESULTAT ") or {"modele": m["id"], "depot": m["depot"], "jeu": watch["jeu"],
+                                                     "statut": "echec", "erreur": "aucun résultat dans le journal"}
+        r["date"] = v.NOW.isoformat(timespec="seconds")
+        v.log(f"speech: {line(r)}")
+        state.setdefault("mesures", {})[key(m, watch["jeu"])] = {"date": r["date"], "statut": r.get("statut")}
+        state["menage"] = r["date"]
+        if m.get("decouvert"):
+            r["decouvert"] = True
+            state.setdefault("decouverts", {})[m["depot"]] = r["date"]
+        index.append(r)
+        results.append(r)
+        v.s3_write("voix-index.json", index)
+        v.s3_write("voix-etat.json", state)
+    v.notify(f"Banc de transcription : {len(results)} modèle{'s' if len(results) > 1 else ''}",
+             "\n".join(line(r) for r in results))
+    return results
+
+
+def failed(results):
+    """Red in Cronicle: a model of the catalogue that gave no measurement.
+    A model found on Hugging Face that does not load is a result."""
+    return [r["modele"] for r in results if r.get("statut") == "echec" and not r.get("decouvert")]
 
 
 if __name__ == "__main__":
     # By hand: python3 veille_voix.py stt|tts <model id> [set] [menage] | kubectl create -f -
     # The Job the watch would create, NAS included (so: only while the NAS is up).
     import sys
+    if not [a for a in sys.argv[1:] if not a.startswith("--")]:
+        import veille
+        bad = failed(run(veille))
+        if bad:
+            veille.log(f"speech: no measurement for {', '.join(bad)}")
+        sys.exit(1 if bad else 0)
     script, model_id, *rest = sys.argv[1:]
     with open(os.path.join(HERE, f"{script}-catalogue.json")) as f:
         models = {m["id"]: m for m in json.load(f)["modeles"]}

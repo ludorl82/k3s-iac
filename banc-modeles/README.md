@@ -273,16 +273,20 @@ clips one at a time, the way a voice assistant does.
   after 7 days without use, the rest (a model the watch found, libraries)
   after 30. On a week without any measurement, the watch starts a run for
   the cleanup alone. Rules: `cache` in `stt-catalogue.json`.
-- `veille_voix.py`: the night watch does it on its own. Before the chat
-  models, `veille.py` measures what the speech catalogue holds and has not
-  been measured yet, then what is new on Hugging Face: recent
-  speech-to-text models that `transformers` loads, tagged French or from a
-  followed author (`decouverte` in `stt-catalogue.json`). A found model is
-  tried with the generic adapter, which never runs the code of the
-  repository; one that does not load comes out « echec » or
-  « non_supporte » and is not tried again until it gets an adapter. State and results:
-  `voix-etat.json` and `voix-index.json` in the bench's bucket, and one ntfy
-  line per model. A failure there never stops the chat bench.
+- `veille_voix.py`: the speech bench's own watch (CronJob `banc-voix`,
+  suspended; Cronicle « Banc d'essai de la voix » starts it four times a
+  day). Apart from the chat bench since 2026-12-24: it runs on vega, stops
+  nothing, and so needs neither the night nor to wait for bob. It measures
+  what the speech catalogue holds and has not been measured yet, then what
+  is new on Hugging Face: recent speech-to-text models that `transformers`
+  loads, tagged French or from a followed author (`decouverte` in
+  `stt-catalogue.json`). A found model is tried with the generic adapter,
+  which never runs the code of the repository; one that does not load comes
+  out « echec » or « non_supporte » and is not tried again until it gets an
+  adapter. State and results: `voix-etat.json` and `voix-index.json` in the
+  bench's bucket, and one ntfy line per model. Red in Cronicle: a model of
+  the catalogue without a measurement. `python3 veille_voix.py --plan`
+  tells what a run would measure.
 - Sets: `cv-qc-v1`, up to 400 read clips of Common Voice speakers with a Québec
   accent (CC0, « test » and « dev » splits), built once per node. A folder of takes
   mounted under `/jeux/<name>` works too: the household's own recordings
