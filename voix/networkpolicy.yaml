@@ -44,7 +44,22 @@ spec:
       ports:
         - { protocol: TCP, port: 10200 }
 ---
-# And Kuma may ask the relay how both voices are.
+# And the ears on stella.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: stt-relais
+  namespace: voix
+spec:
+  podSelector: { matchLabels: { app: stt } }
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - podSelector: { matchLabels: { app: relais } }
+      ports:
+        - { protocol: TCP, port: 10300 }
+---
+# And Kuma may ask the relay how they are.
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
@@ -63,3 +78,7 @@ spec:
         - podSelector: { matchLabels: { app: voix } }
       ports:
         - { protocol: TCP, port: 10200 }
+    - to:
+        - podSelector: { matchLabels: { app: stt } }
+      ports:
+        - { protocol: TCP, port: 10300 }

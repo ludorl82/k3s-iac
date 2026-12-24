@@ -19,12 +19,13 @@ configMapGenerator:
       - preparer.py
       - requirements.txt
       - serveur.py
-  # The relay reads and cuts the text with serveur.py's code.
+  # The relay talks to Home Assistant with the two servers' code.
   - name: relais-scripts
     files:
       - relais.py
       - requirements-relais.txt
       - serveur.py
+      - stt_serveur.py
   - name: voix-stt-scripts
     files:
       - stt_preparer.py
