@@ -2,6 +2,7 @@
 import datetime as dt
 import json
 import os
+import subprocess
 import tempfile
 import types
 import unittest
@@ -137,12 +138,32 @@ class Watch(unittest.TestCase):
     def test_preparing_the_node(self):
         answer = lambda code, out: (lambda *a, **k: types.SimpleNamespace(returncode=code, stdout=out, stderr=""))
         log = lambda m: None
-        self.assertEqual(vd.prepare("u@luna", log, answer(0, "déplacement de robin\ndomaines: worker4 \nmemoire_libre_kib: 9\n")), ["worker4"])
-        self.assertEqual(vd.prepare("u@luna", log, answer(0, "domaines: \n")), [])
+        self.assertEqual(vd.prepare("u@luna", log, answer(0, "déplacement de robin\ndeplaces: robin\ndomaines: worker4 \nmemoire_libre_kib: 9\n")),
+                         (["worker4"], ["robin"]))
+        self.assertEqual(vd.prepare("u@luna", log, answer(0, "domaines: \n")), ([], []))
         with self.assertRaises(vd.Busy):
             vd.prepare("u@luna", log, answer(3, "une arcade roule encore"))
         with self.assertRaises(RuntimeError):
             vd.prepare("u@luna", log, answer(255, ""))
+
+    def test_bringing_the_guests_back(self):
+        calls = []
+        def host(codes):
+            def run(cmd, **k):
+                calls.append((cmd[-3], cmd[-1]))
+                return types.SimpleNamespace(returncode=codes[(cmd[-3], cmd[-1])], stdout="", stderr="")
+            return run
+        log, peers = (lambda m: None), ["u@stella", "u@vega"]
+        # robin is on vega, worker4 on stella: each is asked where it is.
+        codes = {("u@stella", "robin"): 4, ("u@vega", "robin"): 0, ("u@stella", "worker4"): 0}
+        self.assertEqual(vd.bring_back(["robin", "worker4"], peers, log, host(codes)), [])
+        self.assertEqual(calls, [("u@stella", "robin"), ("u@vega", "robin"), ("u@stella", "worker4")])
+        # A move that fails, a guest found nowhere, hosts that do not answer: not back.
+        self.assertEqual(vd.bring_back(["robin"], peers, log, host({("u@stella", "robin"): 1})), ["robin"])
+        self.assertEqual(vd.bring_back(["robin"], peers, log, host({("u@stella", "robin"): 4, ("u@vega", "robin"): 4})), ["robin"])
+        def down(cmd, **k):
+            raise subprocess.TimeoutExpired(cmd, 1)
+        self.assertEqual(vd.bring_back(["robin"], peers, log, down), ["robin"])
 
     def run_watch(self, **over):
         calls = []
@@ -153,8 +174,15 @@ class Watch(unittest.TestCase):
             s3_write=lambda k, o: calls.append(k),
             run_job_raw=lambda job, marker: (calls.append("job"), {"modele": "m", "statut": "ok",
                                              "usages": {"tout": {"justes": 5, "cas": 6, "ms_median": 900}}})[1])
-        with mock.patch.object(vd, "prepare", over.get("prepare", lambda t, log: (calls.append("prepare"), [])[1])):
-            return vd.run(v), calls
+        if "job" in over:
+            v.run_job_raw = over["job"]
+        back = lambda moved, peers, log: (calls.append(("back", moved, peers)), over.get("left", []))[1]
+        with mock.patch.object(vd, "prepare", over.get("prepare", lambda t, log: (calls.append("prepare"), ([], ["robin"]))[1])), \
+                mock.patch.object(vd, "bring_back", back):
+            try:
+                return vd.run(v), calls
+            except RuntimeError as e:
+                return e, calls
 
     def test_nothing_new_does_not_touch_the_node(self):
         done = {"mesures": {vd.key(m, "v1.2.0", self.cat): {} for m in self.cat["modeles"]}}
@@ -164,7 +192,20 @@ class Watch(unittest.TestCase):
         results, calls = self.run_watch()
         self.assertEqual(calls[0], "prepare")
         self.assertEqual((calls.count("prepare"), calls.count("job"), calls[-1]), (1, self.cat["veille"]["par_nuit"], "notify"))
+        self.assertIn(("back", ["robin"], ["ludorl82@stella.tptpt.in", "ludorl82@vega.tptpt.in"]), calls)
         self.assertEqual(vd.failed(results), [])
+
+    def test_the_guests_come_back_even_when_a_job_blows_up(self):
+        def boom(job, marker):
+            raise RuntimeError("the API server is away")
+        error, calls = self.run_watch(job=boom)
+        self.assertIsInstance(error, RuntimeError)
+        self.assertEqual([c[0] for c in calls if isinstance(c, tuple)], ["back"])
+
+    def test_a_guest_that_does_not_come_back_is_red(self):
+        results, _ = self.run_watch(left=["robin"])
+        self.assertEqual(vd.failed(results), ["luna"])
+        self.assertIn("robin", results[-1]["erreur"])
         self.assertEqual(vd.line(results[0]), "m : 5 justes sur 6, 0,9 s par décision")
 
     def test_an_arcade_that_will_not_stop_is_red_and_nothing_runs(self):

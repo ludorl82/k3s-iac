@@ -5,14 +5,16 @@
 #
 # Apart from banc-veille on purpose: it does not touch bob. Before the first
 # measurement it empties luna over SSH (nixos-iac hosts/luna, decision-ctl):
-# the arcades are shut down and the other guests move to stella or vega.
+# the arcades are shut down and the other guests move to stella or vega; it
+# brings those back when it is done.
 # Nothing new = luna is not touched, and it exits in a few seconds.
 #
 # suspend: true - scheduling owned by Cronicle (« Banc d'essai des modèles de
 # décision »): kubectl create job -n banc-modeles --from=cronjob/banc-decision.
 #
 # Secrets (see cronjob.yaml): banc-modeles-s3 for the state and the results,
-# banc-ssh for luna (the key bob already knows, forced there to decision-ctl),
+# banc-ssh for luna, stella and vega (the key bob already knows, forced there
+# to decision-ctl and decision-retour),
 # banc-ntfy (optional) for the line on Ludo's phone.
 apiVersion: batch/v1
 kind: CronJob

@@ -1,9 +1,13 @@
 {
  "_": "The decision models' bench (README, « Decision models »): measured at night on luna's CPU, emptied of its guests first. « garder »: the files stay on the NAS; luna keeps nothing after a run.",
  "veille": {
-  "_": "« fils »: luna's six cores. « minutes »: the most one model may take, download included. « par_nuit »: models per run.",
+  "_": "« fils »: luna's six cores. « minutes »: the most one model may take, download included. « par_nuit »: models per run. « retour »: the hosts luna's guests move to, asked to send them back after the run.",
   "noeud": "luna",
   "ssh": "ludorl82@luna.tptpt.in",
+  "retour": [
+   "ludorl82@stella.tptpt.in",
+   "ludorl82@vega.tptpt.in"
+  ],
   "image": "ghcr.io/ggml-org/llama.cpp:full-{version}",
   "cache": "/var/lib/banc-decision",
   "fils": 6,

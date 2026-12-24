@@ -12,7 +12,9 @@ then one found on Hugging Face. One Job per model (decision.py inside).
 Before the first Job, luna is emptied (nixos-iac hosts/luna, decision-ctl
 « preparer »): the arcades are shut down and every other guest moves to
 stella or vega, so a 30 GB model has the RAM and the times mean something.
-Nothing new = luna is not touched. Nothing is moved back.
+Nothing new = luna is not touched. After the last Job the guests that were
+moved come back to luna (nixos-iac modules/decision-retour.nix, « ramener »
+on stella and vega); the arcades stay off, they start on demand.
 
 State in the bench's bucket: decision-etat.json (what was tried) and
 decision-index.json (every result).
@@ -121,25 +123,51 @@ class Busy(RuntimeError):
     """An arcade would not stop: the node is left alone tonight."""
 
 
-def guests(output):
-    """The guests still running on the node, read from decision-ctl's answer."""
-    line = next((l for l in output.splitlines() if l.startswith("domaines:")), "domaines:")
+def named(output, label):
+    """The names after « label: » in decision-ctl's answer."""
+    line = next((l for l in output.splitlines() if l.startswith(label + ":")), ":")
     return line.split(":", 1)[1].split()
+
+
+def ssh(target, command, run, timeout):
+    return run(["ssh", "-i", "/etc/banc-ssh/id_ed25519", "-o", "BatchMode=yes",
+                "-o", "UserKnownHostsFile=/etc/banc-hotes/known_hosts", "-o", "StrictHostKeyChecking=yes",
+                "-o", "ConnectTimeout=15", "-o", "ServerAliveInterval=30", target, *command],
+               capture_output=True, text=True, timeout=timeout)
 
 
 def prepare(target, log, run=subprocess.run):
     """Empties the node (decision-ctl « preparer »): up to three live moves,
-    a few minutes each. Returns the guests that stayed."""
-    p = run(["ssh", "-i", "/etc/banc-ssh/id_ed25519", "-o", "BatchMode=yes",
-             "-o", "UserKnownHostsFile=/etc/banc-hotes/known_hosts", "-o", "StrictHostKeyChecking=yes",
-             "-o", "ConnectTimeout=15", "-o", "ServerAliveInterval=30", target, "preparer"],
-            capture_output=True, text=True, timeout=2400)
+    a few minutes each. Returns the guests that stayed, and those that left."""
+    p = ssh(target, ["preparer"], run, 2400)
     log(f"decision, {target} preparer (code {p.returncode}): {p.stdout.strip()} {p.stderr.strip()}")
     if p.returncode == 3:
         raise Busy("une arcade ne s'est pas arrêtée")
     if p.returncode != 0:
         raise RuntimeError(f"ssh {target} preparer : code {p.returncode}")
-    return guests(p.stdout)
+    return named(p.stdout, "domaines"), named(p.stdout, "deplaces")
+
+
+def bring_back(moved, peers, log, run=subprocess.run):
+    """Moves back to the node the guests « preparer » moved off it. A move runs
+    on the host that holds the guest: each peer is asked in turn (nixos-iac
+    modules/decision-retour.nix; code 4 = not here). Returns those not back."""
+    left = []
+    for vm in moved:
+        for peer in peers:
+            try:
+                p = ssh(peer, ["ramener", vm], run, 2400)
+            except (OSError, subprocess.SubprocessError) as e:
+                log(f"decision, {peer} ramener {vm}: {e!r}")
+                continue
+            log(f"decision, {peer} ramener {vm} (code {p.returncode}): {p.stdout.strip()} {p.stderr.strip()}")
+            if p.returncode != 4:
+                break
+        else:
+            p = None
+        if p is None or p.returncode != 0:
+            left.append(vm)
+    return left
 
 
 def line(r):
@@ -176,34 +204,43 @@ def run(v):
         v.log(f"decision: nothing new: {watch['noeud']} is not touched")
         return []
     try:
-        stayed = prepare(watch["ssh"], v.log)
+        stayed, moved = prepare(watch["ssh"], v.log)
     except Exception as e:
         v.log(f"decision: {watch['noeud']} not prepared: {e!r}")
         return [{"modele": watch["noeud"], "statut": "echec", "erreur": f"préparation : {e}"}]
     nas = bool(archive()) and v.nas_answers()
     index, results = v.s3_read("decision-index.json", []), []
-    for m in todo:
-        r = v.run_job_raw(manifest(m, version, cat, v.NOW, nas), "DECISION-RESULTAT ") or {
-            "modele": m["id"], "source": m["source"], "statut": "echec", "erreur": "aucun résultat dans le journal"}
-        r.update(date=v.NOW.isoformat(timespec="seconds"), version=version, noeud=watch["noeud"],
-                 questions=cat["questions"]["version"], voisins=stayed)
-        v.log(f"decision: {line(r)}")
-        state.setdefault("mesures", {})[key(m, version, cat)] = {"date": r["date"], "statut": r.get("statut")}
-        if m.get("decouvert"):
-            r["decouvert"] = True
-            state.setdefault("decouverts", {})[m["decouvert"]] = r["date"]
-        index.append(r)
-        results.append(r)
-        v.s3_write("decision-index.json", index)
-        v.s3_write("decision-etat.json", state)
-    v.notify(f"Banc de décision : {len(results)} modèle{'s' if len(results) > 1 else ''}",
+    try:
+        for m in todo:
+            r = v.run_job_raw(manifest(m, version, cat, v.NOW, nas), "DECISION-RESULTAT ") or {
+                "modele": m["id"], "source": m["source"], "statut": "echec", "erreur": "aucun résultat dans le journal"}
+            r.update(date=v.NOW.isoformat(timespec="seconds"), version=version, noeud=watch["noeud"],
+                     questions=cat["questions"]["version"], voisins=stayed)
+            v.log(f"decision: {line(r)}")
+            state.setdefault("mesures", {})[key(m, version, cat)] = {"date": r["date"], "statut": r.get("statut")}
+            if m.get("decouvert"):
+                r["decouvert"] = True
+                state.setdefault("decouverts", {})[m["decouvert"]] = r["date"]
+            index.append(r)
+            results.append(r)
+            v.s3_write("decision-index.json", index)
+            v.s3_write("decision-etat.json", state)
+    finally:
+        # Whatever happened above, the guests go home: luna is theirs by day.
+        left = bring_back(moved, watch["retour"], v.log) if moved else []
+        v.log(f"decision: moved off {watch['noeud']}: {moved or 'nothing'}; not back: {left or 'none'}")
+    if left:
+        results.append({"modele": watch["noeud"], "statut": "echec",
+                        "erreur": f"retour : {', '.join(left)} pas revenu sur {watch['noeud']}"})
+    v.notify(f"Banc de décision : {len(todo)} modèle{'s' if len(todo) > 1 else ''}",
              "\n".join(line(r) for r in results))
     return results
 
 
 def failed(results):
     """Red in Cronicle: a model of the catalogue that gave no measurement, a
-    kept model the NAS did not take, or a node that could not be prepared. A
+    kept model the NAS did not take, a node that could not be prepared, or a
+    guest that did not come back. A
     model found on Hugging Face that does not load is a result."""
     return [r["modele"] for r in results
             if (r.get("statut") == "echec" or r.get("archive_erreur")) and not r.get("decouvert")]
