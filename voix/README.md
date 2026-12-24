@@ -78,9 +78,19 @@ against a local server.
 ## Home Assistant
 
 Settings, Devices and services, Wyoming: host `worker2.tptpt.in`, port `10200`
-(the relay). `vega.tptpt.in`, same port, is the voice alone, without relief:
-the way back if the relay is the one in trouble. Then the voice of an Assist
-pipeline.
+(the relay). `172.16.10.97` (vega), same port, is the voice alone, without
+relief: the way back if the relay is the one in trouble. Then the voice of an
+Assist pipeline.
+
+By address, not by name, for the way back: `vega.tptpt.in` and
+`stella.tptpt.in` also have an IPv6 address, where these ports do not answer,
+and Home Assistant waits on it until the entry times out (measured from
+automatron on 2026-12-24: 6 s without an answer). `worker2.tptpt.in` has one
+too, but it refuses at once and Home Assistant goes on to IPv4.
+
+An entry is moved without a restart: its menu, Reconfigure. With an entry
+that still dials vega or stella, a card that is off is not relieved: Bob
+listens without end.
 
 ## Transcription
 
@@ -113,6 +123,7 @@ sentence gave the start of it, or an invented few words (« Merci. », « Cette
 étoile d'or. »).
 
 **Home Assistant.** Settings, Devices and services, Wyoming: host
-`worker2.tptpt.in`, port `10300` ([the relay](#the-relay)). `stella.tptpt.in`,
-same port, is the ears alone, without relief. Then the speech-to-text of an
+`worker2.tptpt.in`, port `10300` ([the relay](#the-relay)). `172.16.10.98`
+(stella), same port, is the ears alone, without relief
+([by address](#home-assistant)). Then the speech-to-text of an
 Assist pipeline.
