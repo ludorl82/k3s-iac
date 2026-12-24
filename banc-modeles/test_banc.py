@@ -125,14 +125,18 @@ class Placement(unittest.TestCase):
                 mock.patch.dict(veille.LIMITS, mesures_par_nuit=999):
             return [i for i in veille.make_plan({})[1] if i["modele"]["id"] == "hf-x"]
 
-    def test_qwen4_in_q8_goes_on_four_cards_with_its_table_in_ram(self):
-        place, _ = self.place(Q4_K_M=None, Q8_0=(38.2, 21.8))
-        self.assertEqual((place["llamacpp"], place["configs"]), ("o/r:Q8_0", ["3x3060-1x3050"]))
-        self.assertGreater(place["taille_max_go"], 60)
-        item, = self.plan(place)
-        self.assertEqual(item["config"]["cartes"], "0,1,2,3")
+    def test_a_table_goes_in_ram_and_only_the_rest_counts_on_the_cards(self):
+        place, _ = self.place(Q4_K_M=None, Q8_0=(30.5, 21.8))
+        self.assertEqual(place["llamacpp"], "o/r:Q8_0")
+        self.assertGreater(place["taille_max_go"], 50)
+        item = self.plan(place)[-1]
+        self.assertEqual(item["config"]["cartes"], "0,1,3")
         pod = veille.manifest("x", item, "mesure", "f")["spec"]["template"]["spec"]
         self.assertIn("-ot per_layer_token_embd=CPU", " ".join(pod["initContainers"][0]["args"]))
+
+    def test_more_than_the_three_3060_hold_is_not_measured(self):
+        # qwen4 in Q8: 38.2 GB on the cards. Bob's other cards are never used.
+        self.assertEqual(self.place(Q4_K_M=None, Q8_0=(38.2, 21.8)), (None, 0))
 
     def test_up_to_three_cards_nothing_changes(self):
         for cards in (5, 24.7, 34):
@@ -142,7 +146,7 @@ class Placement(unittest.TestCase):
 
     def test_the_first_quantization_that_fits(self):
         self.assertEqual(self.place(Q4_K_M=(20, 0), Q8_0=(35, 0))[0]["llamacpp"], "o/r:Q4_K_M")
-        self.assertEqual(self.place(Q4_K_M=(20, 41), Q8_0=(35, 22))[0]["llamacpp"], "o/r:Q8_0")
+        self.assertEqual(self.place(Q4_K_M=(20, 41), Q8_0=(33, 22))[0]["llamacpp"], "o/r:Q8_0")
 
     def test_what_does_not_fit(self):
         self.assertEqual(self.place(Q4_K_M=(40.1, 0), Q8_0=(80, 0)), (None, 0))
@@ -233,13 +237,14 @@ class Plan(unittest.TestCase):
         veille.discoveries = lambda state: [{"id": "hf-new", "llamacpp": "o/r:Q4_K_M"}]
         veille.LIMITS = {**veille.LIMITS, "mesures_par_nuit": 999}
 
-    def test_four_cards_only_on_request(self):
+    def test_only_the_three_3060_are_measured(self):
+        # Ludo, 2026-12-24: the results are those of one kind of card. Bob's
+        # RTX 3050 (index 2) is in no config, so no Job ever sees it.
         _, plan = veille.make_plan({})
-        four = [i["cle"] for i in plan if i["config"]["id"] == "3x3060-1x3050" and not i.get("contexte")]
-        named = {f"llamacpp|v1|{m['id']}|3x3060-1x3050" for m in veille.CATALOG["modeles"]
-                 if "3x3060-1x3050" in m.get("configs", [])}
-        self.assertEqual(set(four), named)
-        self.assertIn("llamacpp|v1|qwen4-35b-a3b-q8|3x3060-1x3050", four)
+        self.assertEqual({i["config"]["id"] for i in plan}, {"1x3060", "3x3060"})
+        self.assertEqual({c["cartes"] for c in veille.CATALOG["configs"]}, {"0", "0,1,3"})
+        for m in veille.CATALOG["modeles"]:
+            self.assertLessEqual(set(m.get("configs", [])), {"1x3060", "3x3060"}, m["id"])
         self.assertEqual({i["config"]["id"] for i in plan if i["modele"]["id"] == "hf-new"}, {"1x3060", "3x3060"})
 
     def test_keys_are_unique(self):
@@ -251,7 +256,6 @@ class Plan(unittest.TestCase):
         veille.version_to_measure = lambda engine, state: "v2"
         again = [i for i in veille.make_plan(state)[1] if not i.get("contexte")]
         self.assertFalse({i["modele"]["id"] for i in again} & {"qwen4-35b-a3b-q6", "qwen38-27b-q6", "hf-new"})
-        self.assertNotIn("3x3060-1x3050", {i["config"]["id"] for i in again})
 
 
 class Cache(unittest.TestCase):
@@ -299,16 +303,19 @@ class Cache(unittest.TestCase):
         for m in veille.CATALOG["modeles"]:
             if m.get("ponctuel"):
                 self.assertEqual(len(m["configs"]), 1, m["id"])
-        inkling = "ggml-org/Inkling-2-Mini-GGUF"
+        kept_repos = {m["llamacpp"].split(":")[0] for m in veille.CATALOG["modeles"] if not m.get("ponctuel")}
+        one = next(m for m in veille.CATALOG["modeles"]
+                   if m.get("ponctuel") and m["llamacpp"].split(":")[0] not in kept_repos)
+        repo = one["llamacpp"].split(":")[0]
         env = lambda measured: json.loads(next(e["value"] for e in veille.cache_manifest("x", "menage", measured)
             ["spec"]["template"]["spec"]["containers"][0]["env"] if e["name"] == "BANC_PARAMS"))
-        # Measured on three cards in November: still to do on four.
-        before = env({"llamacpp|b1|hf-inkling-2-mini|3x3060": "x"})
-        self.assertIn(inkling, before["garder"])
+        # Not measured yet on its cards: kept. Measured: its file goes.
+        before = env({})
+        self.assertIn(repo, before["garder"])
         self.assertEqual(before["mesures"], [])
-        after = env({"llamacpp|b1|hf-inkling-2-mini|3x3060-1x3050": "x"})
-        self.assertNotIn(inkling, after["garder"])
-        self.assertEqual(after["mesures"], [inkling + ":Q8_0"])
+        after = env({f"llamacpp|b1|{one['id']}|{one['configs'][0]}": "x"})
+        self.assertNotIn(repo, after["garder"])
+        self.assertEqual(after["mesures"], [one["llamacpp"]])
 
     def test_cleanup_refuses_an_empty_keep_list(self):
         old = self.put("gguf/a/b/c.gguf", 90)
@@ -427,8 +434,7 @@ class Contexts(unittest.TestCase):
         plan = veille.context_plan("b1", {})
         self.assertEqual(len(plan), len({i["cle"] for i in plan}))
         self.assertTrue(all(i["modele"].get("reference") or i["modele"].get("contextes") for i in plan))
-        four = [i for i in plan if i["config"]["id"] == "3x3060-1x3050"]
-        self.assertEqual({(i["modele"]["id"], i["kv"]) for i in four}, {("qwen4-35b-a3b-q6", "q8_0")})
+        self.assertEqual({i["config"]["id"] for i in plan}, {"1x3060", "3x3060"})
         self.assertEqual([i["contexte"] for i in plan[:4]], [8192, 32768, 131072, 262144])
         state = {}
         for i in plan:

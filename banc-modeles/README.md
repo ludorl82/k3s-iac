@@ -12,9 +12,14 @@ comparable from week to week. The indices follow PCI order: check them with
 `nvidia-smi --query-gpu=index,pci.bus_id,name --format=csv` whenever a card is
 added, moved or removed, and update `catalogue.json` in the same change.
 
-All four cards together are a third config, `3x3060-1x3050` (44 GB), marked
-`sur_demande`: only the models that name it in their `configs` are measured on
-it. It is what bob serves the chat with, not a gamer's setup.
+**Only the three EVGA RTX 3060 12 GB are measured** (Ludo, 2026-12-24): the
+results are those of one kind of card. From 2026-12-18 to 2026-12-24 all four
+cards together were a third config, `3x3060-1x3050` (44 GB), for a few models
+that named it; it is gone from `catalogue.json`, its rows stay in `index.json`
+and are no longer published. So the bench no longer measures what bob serves
+the chat with (four cards), nor a model that needs more than 34 GB on the
+cards. A config marked `sur_demande` would still be measured only for the
+models that name it.
 
 llama.cpp is measured on its **numbered releases** (v1.2.0), one every week or
 two, since 2026-12-24 (Ludo). Until then the bench followed the `bNNNNN` builds,
@@ -199,10 +204,11 @@ prod). The order of `modeles` matters: the plan stops at `mesures_par_nuit`.
 llama.cpp shares the layers between the cards in proportion to their free
 memory. Close to the limit that overflows one card while another has room,
 and the bench says « ne_rentre_pas ». `-ts` in `args_llamacpp` sets the
-shares; CUDA lists the cards fastest first, so the RTX 3050 is the last one.
+shares; CUDA lists the cards fastest first, so a slower card comes last.
 Layer `i` goes to the first card whose cumulated share, over the number of
 layers + 1 (the output), is above `i`. The halves keep the bounds off the
-integers. Computed from the GGUF headers on 2026-12-22:
+integers. Computed from the GGUF headers on 2026-12-22, for the four cards
+measured until 2026-12-24 (kept as worked examples):
 
 | Model | Layers | `-ts` | Weights per card |
 |---|---|---|---|
@@ -265,8 +271,8 @@ in the GGUF headers, a few MB, before any download):
   `decouverte.table_ram_max_go`; the server then gets `-ot
   per_layer_token_embd=CPU`, as in prod;
 - the rest must fit on the cards, under a config's `poids_max_go`. Up to what
-  three cards hold, the model runs on `1x3060` and `3x3060` as before; above,
-  on the four cards only;
+  three cards hold, the model runs on `1x3060` and `3x3060`; above, it is
+  not measured;
 - the first of `quants` that fits is the one measured. Nothing fits: a line in
   the log, and no place taken in the night. A weight that cannot be read turns
   monitor 87 red, unless the repo asks for a licence.
