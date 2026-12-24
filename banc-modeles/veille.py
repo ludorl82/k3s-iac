@@ -49,6 +49,8 @@ import urllib.error
 import urllib.parse
 import urllib.request
 
+import banc
+
 HERE = os.path.dirname(os.path.abspath(__file__))
 NS = "banc-modeles"
 BUCKET = os.environ.get("BANC_BUCKET", "")
@@ -156,7 +158,7 @@ RELEASE = re.compile(r"^v\d+\.\d+\.\d+$")
 
 
 def discoveries(state):
-    """Recent GGUF models from the followed authors, under the maximum size."""
+    """Recent GGUF models from the followed authors, that bob's cards can hold."""
     d = CATALOG["decouverte"]
     seen = state.get("decouverts", {})
     # What make_plan would drop anyway must go before the `par_nuit` cut: a
@@ -176,7 +178,10 @@ def discoveries(state):
             model_id = "hf-" + m["id"].split("/")[-1].lower().removesuffix("-gguf")
             if (m["id"] in seen or m["id"] in named or model_id in taken or any(x.search(m["id"]) for x in excluded)
                     or NOW - created > dt.timedelta(days=d["age_max_jours"])
-                    or not d["params_min_milliards"] * 1e9 <= params <= d["params_max_milliards"] * 1e9
+                    # No maximum here: this count includes the n-gram table,
+                    # which stays in RAM (56 G for Qwen4-35B). placement()
+                    # weighs the files instead.
+                    or params < d["params_min_milliards"] * 1e9
                     or m.get("downloads", 0) < d["telechargements_min"]
                     # The bench measures chat models: a text-to-image GGUF
                     # (MOSS-Image, 2026-11-04), a speech recognition or an
@@ -184,12 +189,52 @@ def discoveries(state):
                     # try it, the prod Qwen3.8-27B has none.
                     or (m.get("pipeline_tag") or None) not in CHAT_TASKS):
                 continue
-            found.append({"id": model_id,
-                          "llamacpp": f"{m['id']}:{'|'.join(d['quants'])}", "decouvert": m["id"],
+            found.append({"id": model_id, "decouvert": m["id"],
                           "note": f"découvert sur Hugging Face, {params / 1e9:.1f} G paramètres, "
                                   f"{(m.get('gguf') or {}).get('architecture', '?')}"})
     found.sort(key=lambda m: m["decouvert"])
-    return found[:d["par_nuit"]]
+    kept, ids = [], set()
+    for m in found:
+        if len(kept) == d["par_nuit"]:
+            break
+        if m["id"] not in ids and (place := placement(m["decouvert"])):
+            ids.add(m["id"])
+            kept.append({**m, **place, "note": m["note"] + place["note"]})
+    return kept
+
+
+def placement(repo):
+    """How a discovered model runs on bob: the first of `quants` that fits, on
+    which cards, with its n-gram table in RAM. None = it does not fit, or its
+    weight is unknown tonight; it is weighed again the next night."""
+    ram_max = CATALOG["decouverte"]["table_ram_max_go"]
+    room = {c["id"]: c["poids_max_go"] for c in CATALOG["configs"]}
+    largest = max(room.values())
+    for quant in CATALOG["decouverte"]["quants"]:
+        try:
+            weight = banc.weigh(repo, quant, (largest + ram_max) * 1e9)
+        except (OSError, ValueError) as e:
+            log(f"{repo}:{quant}: weight unknown: {e!r}")
+            # A repo behind a licence form stays closed: not worth a red night.
+            if getattr(e, "code", None) not in (401, 403):
+                LAGS.append(f"poids de {repo} illisible")
+            return None
+        if not weight:
+            continue
+        cards, table = (round(x / 1e9, 1) for x in weight)
+        if cards > largest or table > ram_max:
+            log(f"{repo}:{quant}: {cards} GB on the cards, {table} GB in RAM: does not fit")
+            continue
+        out = {"llamacpp": f"{repo}:{quant}", "taille_max_go": round(cards + table + 1, 1),
+               "note": f", {cards} Go sur les cartes" + (f", table de {table} Go en RAM" if table else "")}
+        if table:
+            out["args_llamacpp"] = ["-ot", "per_layer_token_embd=CPU"]
+        # The usual sets of cards when one of them holds it (« does not fit on
+        # one card » is an answer too), else the ones kept for the large models.
+        if not any(cards <= room[c["id"]] for c in CATALOG["configs"] if not c.get("sur_demande")):
+            out["configs"] = [c["id"] for c in CATALOG["configs"] if cards <= room[c["id"]]]
+        return out
+    return None
 
 
 CHAT_TASKS = {None, "text-generation", "image-text-to-text", "any-to-any"}

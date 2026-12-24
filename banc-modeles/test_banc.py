@@ -4,6 +4,7 @@ import contextlib
 import io
 import json
 import os
+import struct
 import tempfile
 import unittest
 from unittest import mock
@@ -71,7 +72,8 @@ class Discovery(unittest.TestCase):
             author = url.split("author=")[1].split("&")[0]
             return [{"id": r, "createdAt": veille.NOW.isoformat(), "downloads": 10**6,
                      "gguf": {"total": params}} for r, params in repos if r.startswith(author + "/")]
-        with mock.patch.object(veille, "get_json", answer):
+        with mock.patch.object(veille, "get_json", answer), \
+                mock.patch.object(banc, "weigh", lambda *a: (5e9, 0)):
             return [m["decouvert"] for m in DISCOVERIES(state or {})]
 
     def test_a_measured_id_does_not_take_the_place(self):
@@ -87,6 +89,107 @@ class Discovery(unittest.TestCase):
         self.assertEqual(self.find([("openbmb/A-15B-DSpark-GGUF", 8e9), ("openbmb/A-15B-mtp-GGUF", 8e9),
                                     ("LiquidAI/Small-GGUF", 4e8), ("unsloth/Zed-GGUF", 8e9)]),
                          ["unsloth/Zed-GGUF"])
+
+
+    def test_the_table_does_not_count_against_the_cards(self):
+        """Hugging Face says 56 G parameters for Qwen4-35B, table included."""
+        self.assertEqual(self.find([("unsloth/Big-GGUF", 56.4e9)]), ["unsloth/Big-GGUF"])
+
+
+class Placement(unittest.TestCase):
+    def place(self, **weights):
+        """weights: quant → (GB on the cards, GB of table)."""
+        def weigh(repo, quant, limit):
+            w = weights.get(quant)
+            if isinstance(w, Exception):
+                raise w
+            return w and tuple(x * 1e9 for x in w)
+        with mock.patch.object(banc, "weigh", weigh), mock.patch.object(veille, "LAGS", []) as lags:
+            return veille.placement("o/r"), len(lags)
+
+    def plan(self, place):
+        model = {"id": "hf-x", "decouvert": "o/r", **place}
+        with mock.patch.object(veille, "version_to_measure", lambda e, s: "v1"), \
+                mock.patch.object(veille, "discoveries", lambda s: [model]), \
+                mock.patch.dict(veille.LIMITS, mesures_par_nuit=999):
+            return [i for i in veille.make_plan({})[1] if i["modele"]["id"] == "hf-x"]
+
+    def test_qwen4_in_q8_goes_on_four_cards_with_its_table_in_ram(self):
+        place, _ = self.place(Q4_K_M=None, Q8_0=(38.2, 21.8))
+        self.assertEqual((place["llamacpp"], place["configs"]), ("o/r:Q8_0", ["3x3060-1x3050"]))
+        self.assertGreater(place["taille_max_go"], 60)
+        item, = self.plan(place)
+        self.assertEqual(item["config"]["cartes"], "0,1,2,3")
+        pod = veille.manifest("x", item, "mesure", "f")["spec"]["template"]["spec"]
+        self.assertIn("-ot per_layer_token_embd=CPU", " ".join(pod["initContainers"][0]["args"]))
+
+    def test_up_to_three_cards_nothing_changes(self):
+        for cards in (5, 24.7, 34):
+            place, _ = self.place(Q4_K_M=(cards, 0))
+            self.assertNotIn("args_llamacpp", place)
+            self.assertEqual([i["config"]["id"] for i in self.plan(place)], ["1x3060", "3x3060"])
+
+    def test_the_first_quantization_that_fits(self):
+        self.assertEqual(self.place(Q4_K_M=(20, 0), Q8_0=(35, 0))[0]["llamacpp"], "o/r:Q4_K_M")
+        self.assertEqual(self.place(Q4_K_M=(20, 41), Q8_0=(35, 22))[0]["llamacpp"], "o/r:Q8_0")
+
+    def test_what_does_not_fit(self):
+        self.assertEqual(self.place(Q4_K_M=(40.1, 0), Q8_0=(80, 0)), (None, 0))
+        self.assertEqual(self.place(Q4_K_M=(20, 30.1)), (None, 0))
+        self.assertEqual(self.place(), (None, 0))
+
+    def test_an_unreadable_weight_is_said_a_closed_repo_is_not(self):
+        closed = veille.urllib.error.HTTPError("u", 401, "gated", {}, None)
+        self.addCleanup(closed.close)
+        self.assertEqual(self.place(Q4_K_M=closed), (None, 0))
+        self.assertEqual(self.place(Q4_K_M=ValueError("x")), (None, 1))
+        self.assertEqual(self.place(Q4_K_M=OSError("x")), (None, 1))
+
+    def test_one_that_does_not_fit_does_not_take_the_place(self):
+        repos = [{"id": f"unsloth/{n}-GGUF", "createdAt": veille.NOW.isoformat(), "downloads": 10**6,
+                  "gguf": {"total": 9e9}} for n in ("A", "B")]
+        with mock.patch.object(veille, "get_json", lambda url: repos if "author=unsloth" in url else []), \
+                mock.patch.object(banc, "weigh", lambda repo, *a: (9e10 if "/A" in repo else 5e9, 0)):
+            self.assertEqual([m["decouvert"] for m in DISCOVERIES({})], ["unsloth/B-GGUF"])
+
+
+def gguf(*tensors):
+    """A GGUF header with every kind of value: (name, offset) per tensor."""
+    text = lambda s: struct.pack("<Q", len(s.encode())) + s.encode()
+    keys = [text("a") + struct.pack("<II", 4, 7), text("b") + struct.pack("<I", 8) + text("é"),
+            text("c") + struct.pack("<IIQ", 9, 8, 2) + text("x") + text("yy"),
+            text("d") + struct.pack("<IIQ", 9, 5, 3) + bytes(12), text("e") + struct.pack("<I?", 7, True)]
+    return (b"GGUF" + struct.pack("<IQQ", 3, len(tensors), len(keys)) + b"".join(keys)
+            + b"".join(text(n) + struct.pack("<IQQIQ", 2, 8, 8, 0, o) for n, o in tensors))
+
+
+class Weight(unittest.TestCase):
+    TABLE = "per_layer_token_embd.weight"
+
+    def test_the_table_is_found_wherever_it_is(self):
+        read = lambda *t: banc.table_bytes(io.BytesIO(gguf(*t)), 1000)
+        self.assertEqual(read((self.TABLE, 0)), 1000)
+        self.assertEqual(read(("token_embd.weight", 0), (self.TABLE, 100), ("blk.0.x.weight", 700)), 600)
+        self.assertEqual(read(("blk.1.x.weight", 700), (self.TABLE, 100), ("token_embd.weight", 0)), 600)
+        self.assertEqual(read(("token_embd.weight", 0), ("blk.0.per_layer_token_embd.weight", 9)), 0)
+
+    def test_a_broken_header_is_an_error(self):
+        for bad in (b"", b"<html>", gguf((self.TABLE, 0))[:-5]):
+            with self.assertRaises(ValueError):
+                banc.table_bytes(io.BytesIO(bad), 1000)
+
+    def test_a_split_model(self):
+        files = {"M-Q8_0-00001-of-00002.gguf": gguf(("token_embd.weight", 0)),
+                 "M-Q8_0-00002-of-00002.gguf": gguf((self.TABLE, 0))}
+        sizes = [{"type": "file", "path": p, "size": s} for p, s in zip(files, (3000, 2000))]
+        opened = mock.Mock(side_effect=lambda url, timeout: io.BytesIO(files[url.split("/")[-1]]))
+        with mock.patch.object(banc, "http", lambda *a, **k: sizes), \
+                mock.patch.object(banc.urllib.request, "urlopen", opened):
+            self.assertEqual(banc.weigh("o/r", "Q8_0", 5000), (3000, 2000))
+            self.assertIsNone(banc.weigh("o/r", "Q4_K_M", 5000))
+            opened.reset_mock()
+            self.assertEqual(banc.weigh("o/r", "Q8_0", 4999), (5000, 0))
+            opened.assert_not_called()
 
 
 class Version(unittest.TestCase):

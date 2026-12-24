@@ -6,10 +6,11 @@
       "image": "ghcr.io/ggml-org/llama.cpp:server-cuda12-{version}"
     }
   },
+  "_configs": "« poids_max_go »: the most weights (GB, without a table kept in RAM) a discovered model may put on these cards, leaving room for an 8k context. From the bench: 11.6 fits on one, 32.5 on three, 38.2 on four with the default split (42.4 took a -ts by hand). To review with every change of card.",
   "configs": [
-    { "id": "1x3060", "cartes": "0", "libelle": "une seule RTX 3060 12 Go (une carte de gamer)" },
-    { "id": "3x3060", "cartes": "0,1,3", "libelle": "les trois RTX 3060 de bob (36 Go), sans la RTX 3050" },
-    { "id": "3x3060-1x3050", "cartes": "0,1,2,3", "sur_demande": true, "libelle": "les quatre cartes de bob : trois RTX 3060 et une RTX 3050 8 Go (44 Go)" }
+    { "id": "1x3060", "cartes": "0", "poids_max_go": 11.6, "libelle": "une seule RTX 3060 12 Go (une carte de gamer)" },
+    { "id": "3x3060", "cartes": "0,1,3", "poids_max_go": 34, "libelle": "les trois RTX 3060 de bob (36 Go), sans la RTX 3050" },
+    { "id": "3x3060-1x3050", "cartes": "0,1,2,3", "poids_max_go": 40, "sur_demande": true, "libelle": "les quatre cartes de bob : trois RTX 3060 et une RTX 3050 8 Go (44 Go)" }
   ],
   "modeles": [
     { "id": "qwen4-35b-a3b", "reference": true, "llamacpp": "unsloth/Qwen4-35B-A3B-GGUF:UD-Q4_K_XL",
@@ -130,7 +131,8 @@
     "auteurs": ["unsloth", "ggml-org", "openbmb", "LiquidAI", "ibm-granite", "mistralai", "google"],
     "quants": ["Q4_K_M", "Q8_0"],
     "params_min_milliards": 1,
-    "params_max_milliards": 40,
+    "_table_ram_max_go": "The largest n-gram (Engram) table kept in RAM, in GB: bob has 46 GiB, and the chat server is stopped during the window. qwen4's is 21.8 at Q6 and Q8.",
+    "table_ram_max_go": 30,
     "age_max_jours": 30,
     "telechargements_min": 500,
     "par_nuit": 1,
