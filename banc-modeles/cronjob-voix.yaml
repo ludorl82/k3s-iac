@@ -6,6 +6,10 @@
 # (stella's card is the benches' own), so this one may run by day
 # and while the chat bench holds bob's cards.
 #
+# Stopped on 2026-12-24 (Ludo): the Cronicle event is disabled, nothing starts
+# this on its own. stella's card now holds the house's speech-to-text (voix/):
+# a run by hand would find it taken.
+#
 # suspend: true - scheduling owned by Cronicle (« Banc d'essai de la voix »):
 # kubectl create job -n banc-modeles --from=cronjob/banc-voix.
 # Nothing new = exits in a few seconds.
