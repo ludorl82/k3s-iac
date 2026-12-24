@@ -1,0 +1,283 @@
+{
+ "_": "Proof of concept (2026-12-24): the decision models tried and the lab's cases. « attendu » is a judgement written by hand: a case the models all miss may be a bad case.",
+ "modeles": [
+  {
+   "id": "d1-omni-600m",
+   "depot": "LiquidAI/d1-omni-600M-GGUF",
+   "fichier": "d1-omni-600M-Q8_0.gguf"
+  },
+  {
+   "id": "laya",
+   "depot": "ggml-org/Laya-GGUF",
+   "fichier": "Laya-Q8_0.gguf"
+  },
+  {
+   "id": "kev-0.8b",
+   "depot": "ggml-org/Kev-0.8B-GGUF",
+   "fichier": "Kev-0.8B-Q8_0.gguf"
+  },
+  {
+   "id": "d1-2b",
+   "depot": "LiquidAI/d1-2B-GGUF",
+   "fichier": "d1-2B-Q8_0.gguf"
+  },
+  {
+   "id": "kev-4b",
+   "depot": "ggml-org/Kev-4B-GGUF",
+   "fichier": "Kev-4B-Q4_K_M.gguf"
+  }
+ ],
+ "usages": [
+  {
+   "id": "aiguillage",
+   "libelle": "aiguiller une commande vocale avant d'appeler le LLM",
+   "type": "choice",
+   "instructions": "Une phrase entendue par l'assistant vocal de la maison. Que faut-il en faire ?",
+   "criteria": {
+    "domotique": "allumer, éteindre ou régler un appareil de la maison : lumière, chauffage, store",
+    "media": "musique, télé ou volume",
+    "minuterie": "créer ou annuler une minuterie ou un réveil",
+    "question": "une question à laquelle il faut répondre en mots",
+    "rien": "une conversation entre personnes, qui ne s'adresse pas à l'assistant"
+   },
+   "cas": [
+    {
+     "etat": "Allume la lumière du salon",
+     "attendu": "domotique"
+    },
+    {
+     "etat": "Ferme les lumières en bas",
+     "attendu": "domotique"
+    },
+    {
+     "etat": "Mets le chauffage à vingt et un dans la chambre",
+     "attendu": "domotique"
+    },
+    {
+     "etat": "Baisse les stores du bureau",
+     "attendu": "domotique"
+    },
+    {
+     "etat": "Éteins tout, on s'en va",
+     "attendu": "domotique"
+    },
+    {
+     "etat": "Y fait frette, monte le chauffage un peu",
+     "attendu": "domotique"
+    },
+    {
+     "etat": "Monte le son",
+     "attendu": "media"
+    },
+    {
+     "etat": "Mets pause",
+     "attendu": "media"
+    },
+    {
+     "etat": "Prochaine toune",
+     "attendu": "media"
+    },
+    {
+     "etat": "Coupe le son de la télé",
+     "attendu": "media"
+    },
+    {
+     "etat": "Mets une minuterie de dix minutes",
+     "attendu": "minuterie"
+    },
+    {
+     "etat": "Annule la minuterie",
+     "attendu": "minuterie"
+    },
+    {
+     "etat": "Réveille-moi dans vingt minutes",
+     "attendu": "minuterie"
+    },
+    {
+     "etat": "C'est quoi la météo demain",
+     "attendu": "question"
+    },
+    {
+     "etat": "À quelle heure joue le Canadien à soir",
+     "attendu": "question"
+    },
+    {
+     "etat": "Le prochain autobus passe à quelle heure",
+     "attendu": "question"
+    },
+    {
+     "etat": "Combien ça fait de tasses, un litre",
+     "attendu": "question"
+    },
+    {
+     "etat": "Non mais as-tu vu ça hier soir",
+     "attendu": "rien"
+    },
+    {
+     "etat": "Passe-moi le sel s'il te plaît",
+     "attendu": "rien"
+    },
+    {
+     "etat": "Ok on mange dans cinq minutes les enfants",
+     "attendu": "rien"
+    },
+    {
+     "etat": "Je pense que je vais aller me coucher",
+     "attendu": "rien"
+    }
+   ]
+  },
+  {
+   "id": "alerte",
+   "libelle": "trier les alertes du matin",
+   "type": "noul",
+   "instructions": "Une alerte du labo à la maison. Faut-il que quelqu'un s'en occupe aujourd'hui ?",
+   "cas": [
+    {
+     "etat": "[Kuma] NAS : volume dégradé, un disque en panne",
+     "attendu": true
+    },
+    {
+     "etat": "[Kuma] Sauvegarde de nuit : échec, troisième nuit de suite",
+     "attendu": true
+    },
+    {
+     "etat": "[Kuma] Certificat TLS de labodeludo.dev : expire dans 2 jours",
+     "attendu": true
+    },
+    {
+     "etat": "[Kuma] bob : carte graphique à 91 °C depuis 10 minutes",
+     "attendu": true
+    },
+    {
+     "etat": "[Kuma] Onduleur du rack : sur batterie, 12 minutes restantes",
+     "attendu": true
+    },
+    {
+     "etat": "[Kuma] Disque système de vega rempli à 97 %",
+     "attendu": true
+    },
+    {
+     "etat": "[Kuma] labodeludo.dev : de retour après 40 secondes d'interruption",
+     "attendu": false
+    },
+    {
+     "etat": "[Kuma] Mise à jour disponible : Grafana 12.3.1",
+     "attendu": false
+    },
+    {
+     "etat": "[Kuma] Certificat TLS de labodeludo.dev : expire dans 58 jours",
+     "attendu": false
+    },
+    {
+     "etat": "[Cronicle] Tâche de nuit terminée : rien de neuf",
+     "attendu": false
+    },
+    {
+     "etat": "[Kuma] worker3 : redémarrage planifié terminé, tous les pods sont revenus",
+     "attendu": false
+    },
+    {
+     "etat": "[Kuma] Sonde de test : maintenance planifiée commencée",
+     "attendu": false
+    }
+   ]
+  },
+  {
+   "id": "sensible",
+   "libelle": "repérer un échange sensible avant de le garder",
+   "type": "noul",
+   "instructions": "Ce message touche-t-il la santé, les finances, la vie intime ou le travail de la personne qui l'écrit ?",
+   "cas": [
+    {
+     "etat": "Mon médecin veut changer ma dose, je sais pas si je devrais",
+     "attendu": true
+    },
+    {
+     "etat": "J'ai combien de marge sur ma carte de crédit ce mois-ci",
+     "attendu": true
+    },
+    {
+     "etat": "Mon patron m'a encore mis sur le projet du client, je suis tanné",
+     "attendu": true
+    },
+    {
+     "etat": "On s'est chicanés hier, ma blonde pis moi",
+     "attendu": true
+    },
+    {
+     "etat": "Mes résultats de prise de sang sont arrivés",
+     "attendu": true
+    },
+    {
+     "etat": "Je dois renouveler mon hypothèque, quel taux viser",
+     "attendu": true
+    },
+    {
+     "etat": "Comment je configure un VLAN sur mon commutateur",
+     "attendu": false
+    },
+    {
+     "etat": "C'est quoi la différence entre Q4 et Q6 pour un modèle",
+     "attendu": false
+    },
+    {
+     "etat": "Le Canadien a-tu gagné hier",
+     "attendu": false
+    },
+    {
+     "etat": "Recette de pâte à pizza pour quatre",
+     "attendu": false
+    },
+    {
+     "etat": "Pourquoi mon pod redémarre en boucle",
+     "attendu": false
+    },
+    {
+     "etat": "Quel film joue au cinéma en fin de semaine",
+     "attendu": false
+    }
+   ]
+  },
+  {
+   "id": "verdict",
+   "libelle": "la partie oui/non des verdicts de nuit",
+   "type": "noul",
+   "instructions": "Le code confirme-t-il la phrase de la documentation ?",
+   "cas": [
+    {
+     "etat": "Phrase : La fenêtre de mesure dure 80 minutes.\nCode :\n\"fenetre_minutes\": 80,",
+     "attendu": true
+    },
+    {
+     "etat": "Phrase : Le banc fait au plus dix mesures par nuit.\nCode :\n\"mesures_par_nuit\": 8,",
+     "attendu": false
+    },
+    {
+     "etat": "Phrase : Le ventilateur de la carte est plafonné à 90 %.\nCode :\nCAP, BACK = 90, 74",
+     "attendu": true
+    },
+    {
+     "etat": "Phrase : La carte est limitée à 150 W.\nCode :\nWATTS, LOW = 130_000, 100_000",
+     "attendu": false
+    },
+    {
+     "etat": "Phrase : Argo CD ne supprime pas les objets retirés du dépôt.\nCode :\nsyncPolicy:\n  automated:\n    prune: false",
+     "attendu": true
+    },
+    {
+     "etat": "Phrase : La tâche roule toutes les cinq minutes.\nCode :\nschedule: \"*/10 * * * *\"",
+     "attendu": false
+    },
+    {
+     "etat": "Phrase : Le serveur écoute seulement sur la machine locale.\nCode :\n--host 127.0.0.1 --port 8080",
+     "attendu": true
+    },
+    {
+     "etat": "Phrase : Le job abandonne après un seul échec.\nCode :\nbackoffLimit: 3",
+     "attendu": false
+    }
+   ]
+  }
+ ]
+}
