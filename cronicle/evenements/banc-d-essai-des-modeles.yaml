@@ -10,35 +10,6 @@ timing:
   - 0
   minutes:
   - 0
-  days:
-  - 1
-  - 2
-  - 3
-  - 4
-  - 5
-  - 6
-  - 7
-  - 8
-  - 9
-  - 10
-  - 11
-  - 12
-  - 13
-  - 14
-  - 15
-  - 16
-  - 17
-  - 18
-  - 19
-  - 20
-  - 21
-  - 22
-  - 23
-  - 27
-  - 28
-  - 29
-  - 30
-  - 31
 timezone: "America/Toronto"
 target: main
 plugin: shellplug
@@ -49,7 +20,7 @@ notes: |-
   Banc d'essai des modèles sur les 3 RTX 3060 de bob.
 
   Lance le CronJob suspendu banc-veille (namespace banc-modeles), attend, journalise, supprime le Job.
-  Rien de neuf (Ollama, llama.cpp, catalogue, Hugging Face) = fin en quelques secondes, bob pas touché.
+  Rien de neuf (llama.cpp, catalogue, Hugging Face) = fin en quelques secondes, bob pas touché.
   Sinon : téléchargements sans GPU, puis PAUSE du serveur de modèles de bob (llama-qwen4, llama-server ; Ollama jusqu'au 2026-12-18 :
   chat du site + repli HA coupés, au plus 80 min), mesures, reprise. Filet : minuteur de 2 h sur bob
   (banc-chat-filet) qui relance le serveur. La sonde Kuma 5 est mise en pause pendant la fenêtre.
