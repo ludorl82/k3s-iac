@@ -8,7 +8,7 @@ import tempfile
 import unittest
 from unittest import mock
 
-os.environ.update(BANC_MOTEUR="ollama", BANC_SOURCE="qwen3:8b", BANC_URL="http://x")
+os.environ.update(BANC_SOURCE="o/r:Q4_K_M", BANC_URL="http://x")
 import banc  # noqa: E402
 import veille  # noqa: E402
 
@@ -39,16 +39,21 @@ class Files(unittest.TestCase):
 
 
 class Quantization(unittest.TestCase):
-    def test_ollama_quantization_is_recorded(self):
-        banc.wait_for_server = lambda t: 0
-        self.enterContext(mock.patch.object(banc, "CACHE", "/"))
-        banc.http = lambda m, url, *a, **k: {"models": [
-            {"name": "qwen3:8b", "size": 5e9, "details": {"quantization_level": "Q4_K_M"}}]}
+    def test_the_quantization_found_is_recorded(self):
         out = io.StringIO()
-        with contextlib.redirect_stdout(out):
+        with mock.patch.multiple(banc, SOURCE="o/r:Q4_K_M|Q8_0", fetch=mock.DEFAULT, check_room=mock.DEFAULT,
+                                 gguf_files=lambda repo, q: tree("M-Q8_0.gguf") if q == "Q8_0" else []), \
+                contextlib.redirect_stdout(out):
             banc.prefetch()
         line = [x for x in out.getvalue().splitlines() if x.startswith("BANC-RESULTAT ")][0]
-        self.assertEqual(json.loads(line[14:])["quant"], "Q4_K_M")
+        self.assertEqual(json.loads(line[14:])["quant"], "Q8_0")
+
+    def test_ollama_is_neither_measured_nor_published(self):
+        self.assertEqual(list(veille.CATALOG["moteurs"]), ["llamacpp"])
+        old = {"date": "2026-12-22T05:00:12+00:00", "moteur": "ollama", "version": "0.40.25",
+               "modele": "qwen3-8b", "config": "1x3060", "statut": "ok"}
+        self.assertIsNone(veille.public_row(old))
+        self.assertIsNotNone(veille.public_row({**old, "moteur": "llamacpp", "version": "b13409"}))
 
     def test_public_row(self):
         row = {"date": "2026-12-22T05:00:12+00:00", "moteur": "llamacpp", "version": "b13409",
@@ -210,15 +215,14 @@ class Cache(unittest.TestCase):
 
     def test_prefetch_mounts_the_nas_only_when_it_answers(self):
         item = {"moteur": "llamacpp", "config": veille.CATALOG["configs"][0], "image": "i",
-                "modele": {"id": "m", "llamacpp": "o/r:Q8_0", "ollama": "m:1b"}}
-        def mounts(engine, up):
+                "modele": {"id": "m", "llamacpp": "o/r:Q8_0"}}
+        def mounts(up):
             with mock.patch.object(veille, "nas_answers", return_value=up):
-                spec = veille.manifest("x", {**item, "moteur": engine}, "prefetch")["spec"]["template"]["spec"]
+                spec = veille.manifest("x", item, "prefetch")["spec"]["template"]["spec"]
             return [(m["name"], m.get("readOnly")) for m in spec["containers"][0]["volumeMounts"]
                     if m["name"] == "archive"], [v for v in spec["volumes"] if v["name"] == "archive"]
-        self.assertEqual(mounts("llamacpp", False), ([], []))
-        self.assertEqual(mounts("ollama", True), ([], []))
-        mount, volume = mounts("llamacpp", True)
+        self.assertEqual(mounts(False), ([], []))
+        mount, volume = mounts(True)
         self.assertEqual(mount, [("archive", True)])
         self.assertEqual(volume, [veille.nas_volume()])
 
@@ -379,7 +383,7 @@ class Contexts(unittest.TestCase):
         def answer(method, url, *a, **k):
             return tree("M-Q4_K_M.gguf") if "/tree/" in url else {"gguf": {"context_length": 40960}}
         for size, status in ((131072, "contexte_trop_grand"), (32768, "ok")):
-            with mock.patch.multiple(banc, ENGINE="llamacpp", SOURCE="o/r:Q4_K_M", CONTEXT=size, http=answer), \
+            with mock.patch.multiple(banc, SOURCE="o/r:Q4_K_M", CONTEXT=size, http=answer), \
                     mock.patch.dict(banc.PARAMS, rempli=True), mock.patch.object(banc, "fetch"), \
                     mock.patch.object(banc, "check_room"), mock.patch.object(banc, "result") as result:
                 banc.prefetch()

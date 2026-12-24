@@ -20,14 +20,14 @@ it. It is what bob serves the chat with, not a gamer's setup.
 
 ```
 Cronicle 03:30 ──► Job banc-veille (veille.py)
-                     │  anything new? GitHub (Ollama, llama.cpp), catalogue.json,
+                     │  anything new? GitHub (llama.cpp), catalogue.json,
                      │  Hugging Face (recent GGUF from followed authors)
                      │  nothing ──► done, bob untouched
                      ▼
                    « prefetch » Jobs on bob, WITHOUT a GPU (cache /mnt/modeles/banc)
-                     │  while the host's Ollama is still serving the chat
+                     │  while the host's server is still answering the chat
                      ▼
-                   ssh bob pause    (banc-ctl: stops ollama, 2 h timer)
+                   ssh bob pause    (banc-ctl: stops the chat server, 2 h timer)
                    « mesure » Jobs, one per engine × version × model × config
                      │  container « serveur » (the image under test, sidecar)
                      │  container « banc »    (banc.py, always the same)
@@ -37,14 +37,14 @@ Cronicle 03:30 ──► Job banc-veille (veille.py)
 ```
 
 Before `pause`, the bench waits for the **night lease** to drop (`banc-ctl etat`,
-line `bail:`): the night session puts it on bob while it uses Ollama
+line `bail:`): the night session puts it on bob while it uses the model
 (nixos-iac `scripts/night/bob-lease.sh`, since 2026-12-09), and `pause` refuses
 (code 3) as long as it holds. After `BANC_ATTENTE_BAIL_MIN` (60 min), the window
 is abandoned and the job turns red with « bob occupé par la nuit ».
 
-The site's chat and HA's Ollama fallback are down during the window: from
+The site's chat and HA's local fallback are down during the window: from
 20 to 80 minutes, only on nights with something new. If the orchestrator dies
-between `pause` and `reprise`, the timer `banc-ctl` set on bob restarts Ollama
+between `pause` and `reprise`, the timer `banc-ctl` set on bob restarts the server
 after 2 h.
 
 Kuma monitor 5 « qwen4 (llama-server, bob) » is paused right before `pause` and resumed
@@ -63,13 +63,18 @@ before.
 | `perf.decode_jps` | generated tokens per second (median of `repetitions`) |
 | `perf.prefill_jps`, `ttft_long_s` | reading a prompt of about 3,800 tokens |
 | `vram.pic_mio` | peak video memory per card (nvidia-smi, every second) |
-| `part_gpu` | Ollama: share of the model in VRAM (< 1 = part of it runs on the CPU) |
+| `part_gpu` | share of the model in VRAM: always 1 under llama.cpp, which dies instead of spilling onto the CPU |
 | `statut` | `ok`, `ne_rentre_pas` (llama.cpp dies while loading), `trop_gros`, `non_supporte` (the engine does not know the architecture: final answer, the other configs are skipped, kept out of the public file), `echec` |
 | `qualite.<suite>` | score per test suite, answers kept (300 characters) |
 | `demo.<langue>` | a real answer to a fixed question, in French and in English, kept chunk by chunk with the time of each one (`events`), its speed and `complet` (answer finished, no reasoning in the text). Requested without reasoning since 2026-12-17 (`sans_raisonnement_demande`); `reflexion_s` gives the duration for a model that cannot turn it off (gpt-oss). The site's « Bob l'a essayé » cast replays it as is. Stays in the private bucket; never in the public file. A miss does not stop the bench. |
 
-Same API for both engines (`/v1/chat/completions`, streamed), temperature 0,
-fixed context (`mesure.contexte`) so the numbers compare.
+`/v1/chat/completions`, streamed, temperature 0, fixed context
+(`mesure.contexte`) so the numbers compare.
+
+llama.cpp is the only engine since 2026-12-23 (Ludo): it is what serves the
+chat, and Ollama took four rows out of ten. The Ollama runs measured before
+that stay in `index.json` and `resultats/`; `ENGINE_LABELS` in `veille.py`
+keeps them out of the public file.
 
 ## Context sizes
 
@@ -107,7 +112,7 @@ instead of filling the system disk. Settings: `cache` in `catalogue.json`.
 
 - **Cleanup**, before each night's downloads: a GGUF repo the catalogue does
   not name is deleted 30 days after its download. The named ones never are.
-  The results stay in S3. Ollama's blobs are not touched.
+  The results stay in S3.
 - **One-off models** (`"ponctuel": true`, the Q8 of every model): measured
   once, on the smallest set of cards that holds them, then their file is
   deleted the next night that measures. Together they weigh about 370 GB.
@@ -117,8 +122,7 @@ instead of filling the system disk. Settings: `cache` in `catalogue.json`.
   one-off leaves bob only if the archive worked. Off while `archive` is null.
 - **Download order** for a GGUF: bob's cache, the NAS, Hugging Face. The file
   list and sizes always come from Hugging Face, and a NAS copy of another size
-  is ignored. When the NAS does not answer, the bench does without it. Ollama
-  pulls from its own library, never from the NAS.
+  is ignored. When the NAS does not answer, the bench does without it.
 
 A failed cleanup or archive, or a full disk, turns monitor 87 red; the
 measurements go on.
@@ -172,8 +176,7 @@ rest of the measurement is kept.
 
 ## Adding a model
 
-One entry in `catalogue.json` → `modeles` (`ollama`: a tag from the Ollama
-library; `llamacpp`: `HF-repo:QUANT`). `reference: true` = measured again on
+One entry in `catalogue.json` → `modeles` (`llamacpp`: `HF-repo:QUANT`). `reference: true` = measured again on
 every new engine version and every new `suites.version`; otherwise measured
 once per engine.
 

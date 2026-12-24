@@ -1,5 +1,5 @@
 # The orchestrator (banc-veille) creates the bench Jobs itself, one per
-# measurement, because each one names a different image (the Ollama or
+# measurement, because each one names a different image (the
 # llama.cpp version under test) — `kubectl create job --from` cannot. So its
 # ServiceAccount may create and read Jobs and their pod logs, in this
 # namespace only. No secrets, no exec.

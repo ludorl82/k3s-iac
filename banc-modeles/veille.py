@@ -2,20 +2,20 @@
 """The model bench's orchestrator (CronJob banc-veille).
 
 Every night, started by Cronicle:
-  1. looks for something new: an Ollama release, a llama.cpp build (at most
-     one per `intervalle_jours`), a model added to the catalogue, a recent
+  1. looks for something new: a llama.cpp build (at most one per
+     `intervalle_jours`), a model added to the catalogue, a recent
      GGUF model published on Hugging Face by a followed author;
   2. nothing new: exits in a few seconds, without touching bob;
   3. otherwise, downloads the models into bob's cache with Jobs WITHOUT a GPU,
-     while the host's Ollama is still serving the site's chat;
-  4. pauses bob's Ollama (SSH, forced command banc-ctl), creates one
+     while the host's chat server is still answering the site;
+  4. pauses bob's chat server (SSH, forced command banc-ctl), creates one
      disposable Job per measurement (engine × version × model × card config),
      reads the result from the pod log and writes it to S3;
-  5. restarts bob's Ollama, whatever happens (finally; and on bob's side, a
+  5. restarts bob's chat server, whatever happens (finally; and on bob's side, a
      2 h timer restarts it even if this pod dies).
 
 During the window, the Kuma monitor « qwen4 (llama-server, bob) » is paused: the bench
-stops Ollama on purpose, it is not an outage (uptime-kuma-api, installed by
+stops the server on purpose, it is not an outage (uptime-kuma-api, installed by
 pip when the pod starts).
 
 After a night of measurements, two more outputs:
@@ -139,15 +139,12 @@ def version_to_measure(engine, state):
         age = NOW - dt.datetime.fromisoformat(previous["date"])
         if age < dt.timedelta(days=conf["intervalle_jours"]):
             return previous["version"]
-    if engine == "ollama":
-        candidates = [get_json(f"https://api.github.com/repos/{conf['depot']}/releases/latest")["tag_name"].lstrip("v")]
-    else:
-        # llama.cpp publishes its bNNNNN builds as prereleases, dozens a day,
-        # and only turns one into an image now and then: looking at 15
-        # versions, the bench no longer found any (2026-12-14 to 17) and kept
-        # the old one. 100 is the maximum for one page of the API.
-        candidates = [r["tag_name"] for r in get_json(f"https://api.github.com/repos/{conf['depot']}/releases?per_page=100")
-                      if r["tag_name"].startswith("b")]
+    # llama.cpp publishes its bNNNNN builds as prereleases, dozens a day, and
+    # only turns one into an image now and then: looking at 15 versions, the
+    # bench no longer found any (2026-12-14 to 17) and kept the old one. 100
+    # is the maximum for one page of the API.
+    candidates = [r["tag_name"] for r in get_json(f"https://api.github.com/repos/{conf['depot']}/releases?per_page=100")
+                  if r["tag_name"].startswith("b")]
     for v in candidates:
         if image_exists(conf["image"].format(version=v)):
             return v
@@ -358,7 +355,7 @@ def cache_manifest(name, mode, measured=()):
     if mode == "archive":
         volumes.append(nas_volume())
         mounts.append({"name": "archive", "mountPath": "/archive"})
-    env = {"BANC_MODE": mode, "BANC_MOTEUR": "llamacpp", "BANC_SOURCE": "", "BANC_PARAMS": json.dumps(params),
+    env = {"BANC_MODE": mode, "BANC_SOURCE": "", "BANC_PARAMS": json.dumps(params),
            "NVIDIA_VISIBLE_DEVICES": "void"}
     return {"apiVersion": "batch/v1", "kind": "Job",
             "metadata": {"name": name, "namespace": NS, "labels": {"app": "banc-modeles", "banc/mode": mode}},
@@ -406,27 +403,20 @@ def manifest(name, item, mode, file=None):
         params.update(contexte=item["contexte"], rempli=True)
     gpu = mode == "mesure"
     cards = config["cartes"] if gpu else "void"
-    url = "http://127.0.0.1:11434" if engine == "ollama" else "http://127.0.0.1:8080"
-    if engine == "ollama":
-        server = {"env": [{"name": "OLLAMA_HOST", "value": "127.0.0.1:11434"},
-                          {"name": "OLLAMA_MODELS", "value": "/cache/ollama"},
-                          {"name": "OLLAMA_KEEP_ALIVE", "value": "-1"},
-                          {"name": "OLLAMA_CONTEXT_LENGTH", "value": str(params["contexte"])}]}
-    else:
-        server = {"args": ["-m", f"/cache/{file}", "-ngl", "999", "-c", str(params["contexte"]),
-                           "--host", "127.0.0.1", "--port", "8080", "--jinja",
-                           *item["modele"].get("args_llamacpp", [])], "env": []}
-        if item.get("contexte"):
-            # One slot, so the whole context is one prompt's; no copy of the
-            # prompts in RAM, several GB each at 128k.
-            server["args"] += ["-np", "1", "--cache-ram", "0", "-ctk", item["kv"], "-ctv", item["kv"]]
+    server = {"args": ["-m", f"/cache/{file}", "-ngl", "999", "-c", str(params["contexte"]),
+                       "--host", "127.0.0.1", "--port", "8080", "--jinja",
+                       *item["modele"].get("args_llamacpp", [])], "env": []}
+    if item.get("contexte"):
+        # One slot, so the whole context is one prompt's; no copy of the
+        # prompts in RAM, several GB each at 128k.
+        server["args"] += ["-np", "1", "--cache-ram", "0", "-ctk", item["kv"], "-ctv", item["kv"]]
     server.update(name="serveur", image=item["image"], restartPolicy="Always",
                   volumeMounts=[{"name": "cache", "mountPath": "/cache"}],
                   resources={"requests": {"cpu": "1", "memory": "4Gi"}})
     server["env"].append({"name": "NVIDIA_VISIBLE_DEVICES", "value": cards})
     bench = {"name": "banc", "image": "python:3.13-slim", "command": ["python3", "-u", "/banc/banc.py"],
              "env": [{"name": k, "value": v} for k, v in {
-                 "BANC_MODE": mode, "BANC_MOTEUR": engine, "BANC_URL": url,
+                 "BANC_MODE": mode, "BANC_URL": "http://127.0.0.1:8080",
                  "BANC_SOURCE": item["modele"][engine], "BANC_PARAMS": json.dumps(params),
                  # Every card for nvidia-smi: the bench reads the video memory
                  # of each one, it allocates none.
@@ -436,10 +426,10 @@ def manifest(name, item, mode, file=None):
              "resources": {"requests": {"cpu": "100m", "memory": "128Mi"}}}
     spec = {"nodeSelector": {"kubernetes.io/hostname": "bob"}, "restartPolicy": "Never",
             # llama.cpp has nothing to download itself: the bench does it.
-            "initContainers": [] if (mode == "prefetch" and engine == "llamacpp") else [server],
+            "initContainers": [] if mode == "prefetch" else [server],
             "containers": [bench],
             "volumes": [CACHE_VOLUME, {"name": "scripts", "configMap": {"name": "banc-scripts"}}]}
-    if mode == "prefetch" and engine == "llamacpp" and nas_answers():
+    if mode == "prefetch" and nas_answers():
         spec["volumes"].append(nas_volume())
         bench["volumeMounts"].append({"name": "archive", "mountPath": "/archive", "readOnly": True})
     if gpu:
@@ -532,9 +522,9 @@ def ssh_bob(action):
 
 
 # THE NIGHT LEASE (2026-12-09). The night session (nixos-iac
-# scripts/night/bob-lease.sh) puts a lease on bob while it uses its Ollama;
+# scripts/night/bob-lease.sh) puts a lease on bob while it uses its model;
 # `banc-ctl pause` then refuses to stop it (code 3). We wait for the lease to
-# drop BEFORE pausing the Kuma monitor: during the wait, Ollama serves the
+# drop BEFORE pausing the Kuma monitor: during the wait, the server answers the
 # night and stays monitored. Past BANC_ATTENTE_BAIL_MIN, the window is
 # abandoned: the job turns red and says so, nothing is stopped.
 def wait_for_lease(minutes=None, step=300):
@@ -648,7 +638,7 @@ def main():
         SUMMARY[0] = "aucun téléchargement réussi"
         return 1
 
-    # 2. The window: bob's Ollama paused, the measurements, the resume.
+    # 2. The window: bob's chat server paused, the measurements, the resume.
     failures = 0
     rejected = {}       # (engine, version, model) → non_supporte result
     wait_for_lease()
@@ -688,7 +678,7 @@ def main():
             ssh_bob("reprise")
     finally:
         # After « reprise », which returns once the 27B is loaded: the
-        # monitor resumes on an Ollama that answers.
+        # monitor resumes on a server that answers.
         MONITOR_MUTED[0] = not kuma_monitor(pause=False)
     if CACHE.get("archive"):
         cache_job("archive", state.get("mesures", {}))
@@ -719,7 +709,9 @@ QUANT_OK = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]{0,19}$")
 SCORE_OK = re.compile(r"^\d{1,3}/\d{1,3}$")
 NUMBERS = ("taille_go", "part_gpu", "decode_jps", "prefill_jps", "ttft_court_s", "chargement_s",
            "vram_pic_total_mio")
-ENGINE_LABELS = {"llamacpp": "llama.cpp", "ollama": "Ollama"}
+# Only these engines reach the public file. index.json still holds the Ollama
+# runs, measured until 2026-12-23: kept in the bucket, no longer published.
+ENGINE_LABELS = {"llamacpp": "llama.cpp"}
 # The suites that reach the public file and the ntfy summary, with their
 # file. A suite missing here is measured and kept in index.json, never
 # published.
@@ -888,7 +880,7 @@ def notify(title, body):
 
 
 def kuma_monitor(pause):
-    """Pauses (or resumes) the Kuma monitor of Ollama on bob (BANC_KUMA_SONDE).
+    """Pauses (or resumes) the Kuma monitor of the chat server on bob (BANC_KUMA_SONDE).
     A failed pause does not block the bench: at worst, a false alert. A
     failed resume would leave the monitor muted without anyone noticing: it
     turns monitor 87 red at night (MONITOR_MUTED). Returns True if all is well."""
