@@ -1,0 +1,20 @@
+# Offline tests of Bob's voice server: the cutting into sentences and the
+# exchange with Home Assistant, on a fake engine.
+name: voix-tests
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - voix/**
+      - .github/workflows/voix-tests.yml
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  tests:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: pip install --quiet pyflakes==3.4.0 wyoming==1.12.0
+      - run: python3 -m pyflakes voix
+      - run: python3 -m unittest discover -s voix -p 'test_*.py' -v

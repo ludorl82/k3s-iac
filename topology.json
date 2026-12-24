@@ -466,6 +466,21 @@
       "to": "app:visites-pitonnes"
     },
     {
+      "from": "app:voix",
+      "kind": "part-of",
+      "to": "cluster:k3s"
+    },
+    {
+      "from": "workload:voix/voix",
+      "kind": "part-of",
+      "to": "app:voix"
+    },
+    {
+      "from": "workload:voix/voix",
+      "kind": "pinned-to",
+      "to": "host:stella"
+    },
+    {
       "from": "app:logging",
       "kind": "uses",
       "to": "external:nas"
@@ -1439,6 +1454,27 @@
         "kind": "CronJob"
       },
       "source": "visites-pitonnes/cronjob.yaml"
+    },
+    {
+      "id": "app:voix",
+      "kind": "app",
+      "label": "voix",
+      "layer": "cluster",
+      "meta": {
+        "namespace": "voix",
+        "path": "voix"
+      },
+      "source": "argocd/apps/voix.yaml"
+    },
+    {
+      "id": "workload:voix/voix",
+      "kind": "workload",
+      "label": "voix",
+      "layer": "cluster",
+      "meta": {
+        "kind": "Deployment"
+      },
+      "source": "voix/deployment.yaml"
     },
     {
       "id": "external:nas",

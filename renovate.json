@@ -86,6 +86,13 @@
       "enabled": false
     },
     {
+      "description": "The voice server's image moves by hand with voix/requirements.txt, after a try on a card.",
+      "matchFileNames": [
+        "voix/**"
+      ],
+      "enabled": false
+    },
+    {
       "description": "LiteLLM never comes from a bot: its releases were poisoned twice in 2026 (PyPI in March, PyPI and the official Docker images on October 21) and an automerge would have deployed them. Moved by hand, see litellm/deployment.yaml.",
       "matchPackageNames": [
         "ghcr.io/berriai/litellm"
