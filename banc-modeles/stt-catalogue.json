@@ -20,7 +20,7 @@
   },
   "veille": {
     "_doc": "What the night watch (veille_voix.py) does on its own: on which node, how many measurements a night, and what it looks for on Hugging Face.",
-    "noeud": "vega",
+    "noeud": "stella",
     "jeu": "cv-qc-v1",
     "par_nuit": 2,
     "menage_jours": 7,

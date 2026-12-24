@@ -1,7 +1,9 @@
 # Frigate NVR. Stateless on the node since 2026-10-24: the data is on the
 # QNAP (storage.yaml), so the pod may run on any node with an NVIDIA card
 # (gpu=nvidia: stella's 3060 Laptop, vega's 3050, bob's 3060s),
-# stella or vega first, bob last (its cards are the chat model's). Before that
+# vega first (with the other services that stay up; stella's card is left to
+# the benches since 2026-12-24), any other card only while vega is away, bob
+# last of all (its cards are the chat model's). Before that
 # it was pinned to one host by its local /home/ludorl82/opt/frigate (luna
 # 2026-10-18, ludotheque 2026-10-17, encodeur before).
 #
@@ -51,13 +53,17 @@ spec:
             nodeSelectorTerms:
               - matchExpressions:
                   - { key: gpu, operator: In, values: [nvidia] }
-          # bob is allowed but comes last: its 3060s hold the chat model at
+          # vega, then stella, then bob: its 3060s hold the chat model at
           # 256k, with about 1 GB free per card.
           preferredDuringSchedulingIgnoredDuringExecution:
             - weight: 100
               preference:
                 matchExpressions:
-                  - { key: kubernetes.io/hostname, operator: In, values: [stella, vega] }
+                  - { key: kubernetes.io/hostname, operator: In, values: [vega] }
+            - weight: 10
+              preference:
+                matchExpressions:
+                  - { key: kubernetes.io/hostname, operator: In, values: [stella] }
       initContainers:
         - name: restore
           image: ghcr.io/blakeblackshear/frigate:0.18.4-tensorrt
