@@ -21,8 +21,8 @@ notes: |-
 
   Lance le CronJob suspendu banc-decision (namespace banc-modeles), attend, journalise, supprime le Job.
   Rien de neuf (decision-catalogue.json, Hugging Face, version de llama.cpp, version des questions) = fin en quelques secondes, luna n'est pas touchée.
-  Sinon : luna est vidée d'abord (les arcades sont arrêtées, les autres VM partent vers stella ou vega, rien n'est ramené), puis au plus six modèles par nuit, 45 min chacun au plus.
-  Rouge = un modèle du catalogue sans mesure, une copie au NAS ratée, ou luna pas prête (une arcade qui ne s'arrête pas). Un modèle découvert qui ne se charge pas est un résultat.
+  Sinon : luna est vidée d'abord (les arcades sont arrêtées, les autres VM partent vers stella ou vega), puis au plus six modèles par nuit, 45 min chacun au plus. À la fin, les VM déplacées reviennent sur luna ; les arcades restent arrêtées.
+  Rouge = un modèle du catalogue sans mesure, une copie au NAS ratée, luna pas prête (une arcade qui ne s'arrête pas), ou une VM pas revenue sur luna. Un modèle découvert qui ne se charge pas est un résultat.
   Résultats : s3://banc-modeles-telepitpit-com (decision-index.json, decision-etat.json) ; une ligne ntfy (sujet banc) par modèle mesuré. Les modèles du catalogue sont gardés sur le NAS ; luna ne garde rien.
   Limite de 5 h 10 : au-dessus du Job (5 h).
   Manifestes : k3s-iac banc-modeles/ (README, cronjob-decision.yaml) ; commande sur luna : nixos-iac hosts/luna (decision-ctl). Créé le 2026-12-24.

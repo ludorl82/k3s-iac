@@ -405,7 +405,10 @@ they have a bench of their own, **on luna's CPU, at night**.
 **luna is emptied first.** With something to measure, the watch runs
 `preparer` on luna over SSH (nixos-iac `hosts/luna`, `decision-ctl`, forced
 command of the bench's key): the arcades are shut down, every other guest
-moves live to stella or vega. Nothing is moved back. An arcade that will not
+moves live to stella or vega. After the last Job the watch brings back the
+guests that were moved (`ramener` on stella and vega, nixos-iac
+`modules/decision-retour.nix`); the arcades stay off. A guest that does not
+come back: the event is red. An arcade that will not
 stop: nothing runs, the event is red. A guest that could not move stays, and
 the results name it (`voisins`). Nothing new: luna is not touched.
 
