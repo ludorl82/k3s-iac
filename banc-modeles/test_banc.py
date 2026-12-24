@@ -92,6 +92,10 @@ class Discovery(unittest.TestCase):
                          ["unsloth/Zed-GGUF"])
 
 
+    def test_a_decision_model_is_left_out(self):
+        self.assertEqual(self.find([("ggml-org/Clef-2-GGUF", 30e9), ("unsloth/Zed-GGUF", 8e9)]), ["unsloth/Zed-GGUF"])
+        self.assertTrue(veille.is_excluded("hf-clef-2"))
+
     def test_the_table_does_not_count_against_the_cards(self):
         """Hugging Face says 56 G parameters for Qwen4-35B, table included."""
         self.assertEqual(self.find([("unsloth/Big-GGUF", 56.4e9)]), ["unsloth/Big-GGUF"])

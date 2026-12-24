@@ -136,8 +136,8 @@
     "age_max_jours": 30,
     "telechargements_min": 500,
     "par_nuit": 1,
-    "_exclure": "Patterns on the Hugging Face repo (or the model id): never discovered, never published. ggml-org publishes tiny test models for its CI (spec-for-testing, measured on 2026-11-03). The last one: draft models of speculative decoding, which are not chat models.",
-    "exclure": ["(?i)(^|[-_/])(spec-for-)?test(ing)?([-_/]|$)", "(?i)tiny-random", "(?i)(^|[-_/])(dspark|dflash|lco|mtp|draft|eagle[0-9]*)([-_./]|$)"]
+    "_exclure": "Patterns on the Hugging Face repo (or the model id): never discovered, never published. ggml-org publishes tiny test models for its CI (spec-for-testing, measured on 2026-11-03). Then draft models of speculative decoding, which are not chat models. Clef: a decision model, llama.cpp answers 501 to a chat request (2026-12-24).",
+    "exclure": ["(?i)(^|[-_/])(spec-for-)?test(ing)?([-_/]|$)", "(?i)tiny-random", "(?i)(^|[-_/])(dspark|dflash|lco|mtp|draft|eagle[0-9]*)([-_./]|$)", "(?i)(^|[-_/])clef-[0-9]"]
   },
   "limites": {
     "mesures_par_nuit": 8,
