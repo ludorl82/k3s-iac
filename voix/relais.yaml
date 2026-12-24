@@ -1,15 +1,16 @@
-# relais: what Home Assistant dials for Bob's voice. It asks the pod on vega
-# (deployment.yaml) and, when that one does not speak, Google Cloud. See
-# README.md.
+# relais: what Home Assistant dials for Bob's voice and ears. It asks the pods
+# on vega (deployment.yaml) and stella (stt-deployment.yaml) and, when one of
+# them does not answer, Google Cloud. See README.md.
 #
-# On worker2: neither vega nor a card, and Home Assistant already goes through
+# On worker2: neither vega nor stella, no card, and Home Assistant already goes through
 # this machine for the model that thinks (litellm/), so no new machine can
 # silence Bob.
 #
 # Secret of this namespace, created out of band (secrets doctrine):
 #   relais-google  key key.json  -- a Google Cloud service account for this
-#                                   only, Text-to-Speech and nothing else
-# Without it the relay runs and passes the house's voice along, unrelieved.
+#                                   only, in a project with the Text-to-Speech
+#                                   and Speech-to-Text APIs on
+# Without it the relay runs and passes the house's engines along, unrelieved.
 # After creating or changing it: `kubectl -n voix rollout restart deploy/relais`.
 apiVersion: apps/v1
 kind: Deployment
@@ -19,7 +20,7 @@ metadata:
 spec:
   replicas: 1
   strategy:
-    type: Recreate  # one host port
+    type: Recreate  # host ports
   selector:
     matchLabels:
       app: relais
@@ -72,11 +73,15 @@ spec:
             - { name: PYTHONPATH, value: /deps/lib }
             - { name: PYTHONDONTWRITEBYTECODE, value: "1" }
             - { name: RELAIS_VOIX_HOTE, value: voix.voix.svc.cluster.local }
+            - { name: RELAIS_STT_HOTE, value: stt.voix.svc.cluster.local }
             - { name: RELAIS_GOOGLE_VOIX, value: fr-CA-Chirp3-HD-Zubenelgenubi }
+            - { name: RELAIS_GOOGLE_STT, value: latest_short }
           ports:
             # hostPort for the same reason as voix: the caller's address arrives
-            # intact. HA dials worker2.tptpt.in:10200 (172.16.10.132).
+            # intact. HA dials worker2.tptpt.in (172.16.10.132), 10200 for the
+            # voice and 10300 for the ears.
             - { name: wyoming, containerPort: 10200, hostPort: 10200 }
+            - { name: wyoming-stt, containerPort: 10300, hostPort: 10300 }
             - { name: etat, containerPort: 8080 }
           startupProbe:
             tcpSocket: { port: wyoming }
@@ -125,8 +130,20 @@ spec:
   ports:
     - { name: wyoming, port: 10200, targetPort: wyoming }
 ---
-# For Kuma: http://relais.voix.svc.cluster.local/ answers 200 when both voices
-# are there, 503 and which one is missing otherwise.
+# The ears on stella, for the relay.
+apiVersion: v1
+kind: Service
+metadata:
+  name: stt
+  namespace: voix
+spec:
+  selector:
+    app: stt
+  ports:
+    - { name: wyoming, port: 10300, targetPort: wyoming }
+---
+# For Kuma: http://relais.voix.svc.cluster.local/ answers 200 when the voice,
+# the ears and their relief are there, 503 and what is missing otherwise.
 apiVersion: v1
 kind: Service
 metadata:

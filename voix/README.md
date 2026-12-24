@@ -45,29 +45,34 @@ into git.
 
 ## The relay
 
-A pipeline of Home Assistant has one voice engine and no second choice, so
-Home Assistant dials `relais` (`relais.py`, on worker2, no card), which asks
-the voice on vega and, when it does not speak, Google Cloud
-(`fr-CA-Chirp3-HD-Zubenelgenubi`).
+A pipeline of Home Assistant has one engine to speak and one to listen, and no
+second choice. So Home Assistant dials `relais` (`relais.py`, on worker2, no
+card), which asks the voice on vega and the ears on stella and, when they do
+not answer, Google Cloud.
 
-- **What counts as not speaking**: refused or no connection in 1 s, an error,
-  or 2.5 s without sound. Google then says that sentence from its beginning,
-  so a sentence cut in the middle is partly heard twice.
-- **The rest of the answer stays with Google**: one change of voice, not one
-  per sentence. After a failure the house is left alone for a minute. It is
-  asked every 10 s whether it is there, so a machine that is off costs nothing
-  to the next questions, and the way back is automatic.
-- **Two answers at once**: the second waits for the card, as before. That wait
+| | The house is out when | Then Google |
+|---|---|---|
+| Voice, port 10200 | refused, no connection in 1 s, an error, 2.5 s without sound | says that sentence from its beginning, then the rest of the answer (`fr-CA-Chirp3-HD-Zubenelgenubi`): a sentence cut in the middle is partly heard twice |
+| Ears, port 10300 | refused, no connection in 1 s, an error, no transcript in 3 s plus a tenth of the sound's length | hears the same sound, kept in memory (`latest_short`, Home Assistant's own default): nobody repeats |
+
+- **An empty transcript is an answer**: the house found no speech. Google is not
+  asked, or every noise of the room would go there.
+- **The way back is automatic**: each engine is asked every 10 s whether it is
+  there, so a machine that is off costs nothing to the next requests. After a
+  failed request it is left alone for a minute.
+- **Two requests at once**: the second waits for the card, as before. That wait
   is not a failure.
-- **What leaves the house**: the text of the sentences Google says, and one
-  word every 6 hours, to know that the key still works.
-- **Not covered**: worker2 off, or vega and the Internet both down.
+- **What leaves the house**: the sentences Google says and the sounds it hears,
+  one word every 6 hours and half a second of silence a day, to know that the
+  key still works.
+- **Not covered**: worker2 off, or a card and the Internet both down. A wrong
+  transcript is not a failure either.
 
 The key is a secret made by hand (`relais.yaml`); without it the relay only
-passes the house's voice along. `http://relais.voix.svc.cluster.local/` gives
-200 when both voices are there, 503 otherwise, for a Kuma monitor.
+passes the house's engines along. `http://relais.voix.svc.cluster.local/` gives
+200 when all of them are there, 503 otherwise, for a Kuma monitor.
 
-`test_relais.py` plays the failures on fake engines, and Google's own library
+`test_relais.py` plays the failures on fake engines, and Google's own libraries
 against a local server.
 
 ## Home Assistant
@@ -108,6 +113,6 @@ sentence gave the start of it, or an invented few words (« Merci. », « Cette
 étoile d'or. »).
 
 **Home Assistant.** Settings, Devices and services, Wyoming: host
-`stella.tptpt.in`, port `10300`. Then the speech-to-text of an Assist pipeline.
-A pipeline has one engine and no second choice: with stella off, nothing is
-heard. The way back is to select Google Cloud (`fr-CA`) again.
+`worker2.tptpt.in`, port `10300` ([the relay](#the-relay)). `stella.tptpt.in`,
+same port, is the ears alone, without relief. Then the speech-to-text of an
+Assist pipeline.
