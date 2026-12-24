@@ -1,0 +1,139 @@
+# relais: what Home Assistant dials for Bob's voice. It asks the pod on vega
+# (deployment.yaml) and, when that one does not speak, Google Cloud. See
+# README.md.
+#
+# On worker2: neither vega nor a card, and Home Assistant already goes through
+# this machine for the model that thinks (litellm/), so no new machine can
+# silence Bob.
+#
+# Secret of this namespace, created out of band (secrets doctrine):
+#   relais-google  key key.json  -- a Google Cloud service account for this
+#                                   only, Text-to-Speech and nothing else
+# Without it the relay runs and passes the house's voice along, unrelieved.
+# After creating or changing it: `kubectl -n voix rollout restart deploy/relais`.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: relais
+  namespace: voix
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate  # one host port
+  selector:
+    matchLabels:
+      app: relais
+  template:
+    metadata:
+      labels:
+        app: relais
+    spec:
+      nodeSelector:
+        kubernetes.io/hostname: worker2
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      securityContext:
+        seccompProfile: { type: RuntimeDefault }
+      initContainers:
+        # Once per change of requirements-relais.txt or of the image, kept on
+        # the node: a restart has to work with the Internet down.
+        - name: deps
+          image: &image python:3.15.3-slim-trixie
+          command:
+            - sh
+            - -c
+            - |
+              set -eu
+              { python3 --version; cat /app/requirements-relais.txt; } > /tmp/wanted
+              cmp -s /tmp/wanted /deps/installed && exit 0
+              rm -rf /deps/lib /deps/installed
+              pip install --quiet --no-cache-dir --disable-pip-version-check \
+                --root-user-action=ignore --only-binary :all: --require-hashes \
+                --target /deps/lib -r /app/requirements-relais.txt
+              cp /tmp/wanted /deps/installed
+          env:
+            - { name: HOME, value: /tmp }
+          securityContext: &locked
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: { drop: [ALL] }
+          resources:
+            requests: { cpu: 50m, memory: 128Mi }
+            limits: { memory: 512Mi }
+          volumeMounts:
+            - { name: scripts, mountPath: /app, readOnly: true }
+            - { name: deps, mountPath: /deps }
+            - { name: tmp, mountPath: /tmp }
+      containers:
+        - name: relais
+          image: *image
+          command: ["python3", "-u", "/app/relais.py"]
+          env:
+            - { name: PYTHONPATH, value: /deps/lib }
+            - { name: PYTHONDONTWRITEBYTECODE, value: "1" }
+            - { name: RELAIS_VOIX_HOTE, value: voix.voix.svc.cluster.local }
+            - { name: RELAIS_GOOGLE_VOIX, value: fr-CA-Chirp3-HD-Zubenelgenubi }
+          ports:
+            # hostPort for the same reason as voix: the caller's address arrives
+            # intact. HA dials worker2.tptpt.in:10200 (172.16.10.132).
+            - { name: wyoming, containerPort: 10200, hostPort: 10200 }
+            - { name: etat, containerPort: 8080 }
+          startupProbe:
+            tcpSocket: { port: wyoming }
+            periodSeconds: 5
+            failureThreshold: 24
+          readinessProbe:
+            tcpSocket: { port: wyoming }
+            periodSeconds: 10
+          livenessProbe:
+            tcpSocket: { port: wyoming }
+            periodSeconds: 30
+            timeoutSeconds: 5
+          securityContext: *locked
+          resources:
+            requests: { cpu: 50m, memory: 96Mi }
+            limits: { memory: 384Mi }
+          volumeMounts:
+            - { name: scripts, mountPath: /app, readOnly: true }
+            - { name: deps, mountPath: /deps, readOnly: true }
+            - { name: google, mountPath: /google, readOnly: true }
+            - { name: tmp, mountPath: /tmp }
+      volumes:
+        - name: scripts
+          configMap:
+            name: relais-scripts
+        - name: deps
+          hostPath:
+            path: /var/lib/relais-voix
+            type: DirectoryOrCreate
+        - name: google
+          secret:
+            secretName: relais-google
+            optional: true
+        - name: tmp
+          emptyDir: {}
+---
+# The voice on vega, for the relay.
+apiVersion: v1
+kind: Service
+metadata:
+  name: voix
+  namespace: voix
+spec:
+  selector:
+    app: voix
+  ports:
+    - { name: wyoming, port: 10200, targetPort: wyoming }
+---
+# For Kuma: http://relais.voix.svc.cluster.local/ answers 200 when both voices
+# are there, 503 and which one is missing otherwise.
+apiVersion: v1
+kind: Service
+metadata:
+  name: relais
+  namespace: voix
+spec:
+  selector:
+    app: relais
+  ports:
+    - { name: etat, port: 80, targetPort: etat }

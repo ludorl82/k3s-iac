@@ -486,6 +486,16 @@
       "to": "host:vega"
     },
     {
+      "from": "workload:voix/relais",
+      "kind": "part-of",
+      "to": "app:voix"
+    },
+    {
+      "from": "workload:voix/relais",
+      "kind": "pinned-to",
+      "to": "host:worker2"
+    },
+    {
       "from": "workload:voix/stt",
       "kind": "part-of",
       "to": "app:voix"
@@ -1500,6 +1510,16 @@
         "kind": "Deployment"
       },
       "source": "voix/deployment.yaml"
+    },
+    {
+      "id": "workload:voix/relais",
+      "kind": "workload",
+      "label": "relais",
+      "layer": "cluster",
+      "meta": {
+        "kind": "Deployment"
+      },
+      "source": "voix/relais.yaml"
     },
     {
       "id": "workload:voix/stt",

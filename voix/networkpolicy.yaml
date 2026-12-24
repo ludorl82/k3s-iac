@@ -1,5 +1,6 @@
-# In: Home Assistant only (Wyoming has no password). Out: DNS and HTTPS on the
-# Internet, for the first start (PyPI, Hugging Face); nothing of the house.
+# For every pod here. In: Home Assistant only (Wyoming has no password). Out: DNS and
+# HTTPS on the Internet (PyPI, Hugging Face, Google); nothing of the house.
+# Below, what only one of them may do.
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
@@ -27,3 +28,38 @@ spec:
             except: [10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16, 169.254.0.0/16, 100.64.0.0/10]
       ports:
         - { protocol: TCP, port: 443 }
+---
+# The relay may ask the voice on vega.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: voix-relais
+  namespace: voix
+spec:
+  podSelector: { matchLabels: { app: voix } }
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - podSelector: { matchLabels: { app: relais } }
+      ports:
+        - { protocol: TCP, port: 10200 }
+---
+# And Kuma may ask the relay how both voices are.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: relais
+  namespace: voix
+spec:
+  podSelector: { matchLabels: { app: relais } }
+  policyTypes: [Ingress, Egress]
+  ingress:
+    - from:
+        - namespaceSelector: { matchLabels: { kubernetes.io/metadata.name: kuma } }
+      ports:
+        - { protocol: TCP, port: 8080 }
+  egress:
+    - to:
+        - podSelector: { matchLabels: { app: voix } }
+      ports:
+        - { protocol: TCP, port: 10200 }

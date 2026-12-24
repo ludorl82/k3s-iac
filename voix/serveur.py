@@ -137,14 +137,14 @@ async def pieces(engine, text, voice):
         await asyncio.shield(work)
 
 
-def info():
+def info(names, engine="Qwen3-TTS 0.6B"):
     from wyoming.info import Attribution, Info, TtsProgram, TtsVoice
     qwen = Attribution(name="Qwen", url="https://huggingface.co/Qwen/Qwen3-TTS-12Hz-0.6B-Base")
     return Info(tts=[TtsProgram(
-        name="Voix du labo", description="Qwen3-TTS 0.6B", attribution=qwen, installed=True, version="1",
+        name="Voix du labo", description=engine, attribution=qwen, installed=True, version="1",
         supports_synthesize_streaming=True,
         voices=[TtsVoice(name=n, description=n, attribution=qwen, installed=True, version="1",
-                         languages=["fr-CA", "fr"]) for n in voices()])])
+                         languages=["fr-CA", "fr"]) for n in names])])
 
 
 class Caller:
@@ -152,6 +152,9 @@ class Caller:
 
     def __init__(self, engine, card, reader, writer):
         self.engine, self.card, self.reader, self.writer = engine, card, reader, writer
+
+    def describe(self):
+        return info(voices())
 
     async def send(self, event):
         from wyoming.event import async_write_event
@@ -223,7 +226,7 @@ class Caller:
         try:
             while event := await async_read_event(self.reader):
                 if Describe.is_type(event.type):
-                    await self.send(info().event())
+                    await self.send(self.describe().event())
                 elif Ping.is_type(event.type):
                     await self.send(Pong(text=Ping.from_event(event).text).event())
                 elif SynthesizeStart.is_type(event.type):

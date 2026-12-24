@@ -30,7 +30,8 @@ a second caller waits for the end of the sentence being said.
   `/var/lib/voix` on vega.
 - `requirements.txt`: every library added to the PyTorch image. Moved by hand
   with the image, after a try on a card (Renovate leaves this image alone here).
-- `test_serveur.py`: `python3 -m unittest` in this folder.
+- `relais.py`, `relais.yaml`, `requirements-relais.txt`: the relay, below.
+- `test_serveur.py`, `test_relais.py`: `python3 -m unittest` in this folder.
 
 ## Voices
 
@@ -42,12 +43,39 @@ reload the Wyoming entry in Home Assistant to see the new name.
 Imitating someone's voice is that person's decision, and such a clip never goes
 into git.
 
+## The relay
+
+A pipeline of Home Assistant has one voice engine and no second choice, so
+Home Assistant dials `relais` (`relais.py`, on worker2, no card), which asks
+the voice on vega and, when it does not speak, Google Cloud
+(`fr-CA-Chirp3-HD-Zubenelgenubi`).
+
+- **What counts as not speaking**: refused or no connection in 1 s, an error,
+  or 2.5 s without sound. Google then says that sentence from its beginning,
+  so a sentence cut in the middle is partly heard twice.
+- **The rest of the answer stays with Google**: one change of voice, not one
+  per sentence. After a failure the house is left alone for a minute. It is
+  asked every 10 s whether it is there, so a machine that is off costs nothing
+  to the next questions, and the way back is automatic.
+- **Two answers at once**: the second waits for the card, as before. That wait
+  is not a failure.
+- **What leaves the house**: the text of the sentences Google says, and one
+  word every 6 hours, to know that the key still works.
+- **Not covered**: worker2 off, or vega and the Internet both down.
+
+The key is a secret made by hand (`relais.yaml`); without it the relay only
+passes the house's voice along. `http://relais.voix.svc.cluster.local/` gives
+200 when both voices are there, 503 otherwise, for a Kuma monitor.
+
+`test_relais.py` plays the failures on fake engines, and Google's own library
+against a local server.
+
 ## Home Assistant
 
-Settings, Devices and services, Wyoming: host `vega.tptpt.in`, port `10200`.
-Then the voice of an Assist pipeline. **A pipeline has one voice engine and no
-second choice**: with vega off, the answer is written but not heard. The way
-back is to select Google Cloud again in the pipeline.
+Settings, Devices and services, Wyoming: host `worker2.tptpt.in`, port `10200`
+(the relay). `vega.tptpt.in`, same port, is the voice alone, without relief:
+the way back if the relay is the one in trouble. Then the voice of an Assist
+pipeline.
 
 ## Transcription
 
