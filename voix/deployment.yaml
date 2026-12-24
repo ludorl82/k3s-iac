@@ -3,7 +3,8 @@
 #
 # On vega since 2026-12-24, next to Frigate and the embeddings (bge-m3): the
 # three services that stay up share its RTX 3050 (6 GB, about 5 GB used), and
-# stella's card is left whole to the benches. First on stella (2026-12-23).
+# stella's card is the transcription's (stt-deployment.yaml). First on stella
+# (2026-12-23).
 apiVersion: apps/v1
 kind: Deployment
 metadata:
