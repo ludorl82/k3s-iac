@@ -23,13 +23,14 @@ import os
 import re
 import shutil
 import statistics
+import struct
 import subprocess
 import threading
 import time
 import urllib.error
 import urllib.request
 
-SOURCE = os.environ["BANC_SOURCE"]            # unsloth/X-GGUF:Q4_K_M | X-GGUF:Q4_K_M|Q8_0
+SOURCE = os.environ.get("BANC_SOURCE", "")   # unsloth/X-GGUF:Q4_K_M | X-GGUF:Q4_K_M|Q8_0
 URL = os.environ.get("BANC_URL", "")
 CACHE = "/cache"
 ARCHIVE = "/archive"       # the NAS copy; mounted only when the NAS answers
@@ -99,6 +100,78 @@ def gguf_files(repo, quant):
         groups.setdefault(key, []).append(f)
     best = min(groups, key=len)
     return sorted(groups[best], key=lambda f: f["path"])
+
+
+# The n-gram (Engram) table, or Gemma's per-layer embeddings: one tensor, the
+# same name for every architecture in llama.cpp. Rows are looked up from RAM, it
+# never has to be on a card. In its own GGUF file or not, depending on the repo.
+RAM_TABLE = re.compile(r"^per_layer_token_embd\.")
+GGUF_SCALARS = {0: 1, 1: 1, 2: 2, 3: 2, 4: 4, 5: 4, 6: 4, 7: 1, 10: 8, 11: 8, 12: 8}
+
+
+def table_bytes(f, size):
+    """Bytes of the RAM table in one GGUF file of `size` bytes. Reads the
+    header only, front to back, from anything with read()."""
+    def take(n):
+        parts = []
+        while n:
+            if not (chunk := f.read(min(n, 1 << 20))):
+                raise ValueError("en-tête GGUF tronqué")
+            parts.append(chunk)
+            n -= len(chunk)
+        return b"".join(parts)
+
+    def number(fmt):
+        return struct.unpack("<" + fmt, take(struct.calcsize(fmt)))[0]
+
+    def skip(kind):
+        if kind == 8:
+            take(number("Q"))
+        elif kind == 9:
+            inner, count = number("I"), number("Q")
+            if inner in GGUF_SCALARS:
+                take(GGUF_SCALARS[inner] * count)
+            else:
+                for _ in range(count):
+                    skip(inner)
+        elif kind in GGUF_SCALARS:
+            take(GGUF_SCALARS[kind])
+        else:
+            raise ValueError(f"type GGUF inconnu : {kind}")
+
+    if take(4) != b"GGUF" or number("I") not in (2, 3):
+        raise ValueError("pas un GGUF v2 ou v3")
+    tensors, keys = number("Q"), number("Q")
+    for _ in range(keys):
+        take(number("Q"))
+        skip(number("I"))
+    places = []
+    for _ in range(tensors):
+        name = take(number("Q")).decode("utf-8", "replace")
+        take(8 * number("I"))                  # the shape
+        number("I")                            # the type
+        places.append((number("Q"), name))
+    # A tensor ends where the next one starts, the last one at the end of the
+    # file. The offsets count from the end of the header, a few MB at most:
+    # ignored for the last one, never more than the file.
+    places.sort()
+    ends = [start for start, _ in places[1:]] + [size]
+    return sum(end - start for (start, name), end in zip(places, ends) if RAM_TABLE.match(name))
+
+
+def weigh(repo, quant, max_bytes):
+    """(bytes for the cards, bytes for the RAM table) of a quantization, before
+    any download; None when the repo does not have it. Over `max_bytes` in all,
+    the headers are not read: everything counts for the cards."""
+    files = gguf_files(repo, quant)
+    if not files:
+        return None
+    total, table = sum(f["size"] for f in files), 0
+    if total <= max_bytes:
+        for f in files:
+            with urllib.request.urlopen(f"https://huggingface.co/{repo}/resolve/main/{f['path']}", timeout=60) as r:
+                table += table_bytes(r, f["size"])
+    return total - table, table
 
 
 def download(repo, path, size, dest):

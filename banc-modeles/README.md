@@ -251,7 +251,30 @@ After a night with measurements (a night with nothing new says nothing):
 `decouverte.exclure` in `catalogue.json` filters out test models (ggml-org
 publishes `spec-for-testing` for its CI): never discovered, never published.
 
-Discovery takes `par_nuit` models a night, chosen after setting aside those\nthe catalogue names and those whose id was already measured (two authors\noften publish the same model). Repos under `params_min_milliards` are draft\nor test models.\n\nDiscovery only keeps repos whose Hugging Face tag (`pipeline_tag`) is a
+Discovery takes `par_nuit` models a night, chosen after setting aside those
+the catalogue names and those whose id was already measured (two authors
+often publish the same model). Repos under `params_min_milliards` are draft
+or test models.
+
+There is no maximum in parameters: Hugging Face counts the n-gram (Engram)
+table in them, 56 G for Qwen4-35B, and that table stays in RAM. Discovery
+weighs the files instead (`banc.weigh`: sizes from Hugging Face, the table read
+in the GGUF headers, a few MB, before any download):
+
+- the table (`per_layer_token_embd`, in its own file or not) must fit under
+  `decouverte.table_ram_max_go`; the server then gets `-ot
+  per_layer_token_embd=CPU`, as in prod;
+- the rest must fit on the cards, under a config's `poids_max_go`. Up to what
+  three cards hold, the model runs on `1x3060` and `3x3060` as before; above,
+  on the four cards only;
+- the first of `quants` that fits is the one measured. Nothing fits: a line in
+  the log, and no place taken in the night. A weight that cannot be read turns
+  monitor 87 red, unless the repo asks for a licence.
+
+**When a card is added or removed**, review `configs` in `catalogue.json`:
+`cartes` and `poids_max_go`.
+
+Discovery only keeps repos whose Hugging Face tag (`pipeline_tag`) is a
 chat model: `text-generation`, `image-text-to-text`, `any-to-any`, or no tag
 at all (the prod Qwen3.8-27B has none). A text-to-image GGUF (MOSS-Image,
 2026-11-04: `unknown model architecture: 'moss_image'`), a speech or an
