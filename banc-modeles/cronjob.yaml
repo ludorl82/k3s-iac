@@ -1,11 +1,11 @@
-# The model bench's orchestrator: looks for something new (an Ollama or
+# The model bench's orchestrator: looks for something new (a
 # llama.cpp release, a model in the catalogue or freshly published on Hugging
 # Face), and when there is, measures it on bob's three RTX 3060 with
 # disposable Jobs. See README.md.
 #
 # suspend: true - scheduling owned by Cronicle (« Banc d'essai des modèles »,
 # 03:30): kubectl create job -n banc-modeles --from=cronjob/banc-veille.
-# Nothing new = exits in a few seconds and bob's Ollama is never touched.
+# Nothing new = exits in a few seconds and bob's chat server is never touched.
 #
 # Two out-of-band Secrets in this namespace (never in git):
 #   banc-modeles-s3  AWS_ACCESS_KEY_ID / AWS_SECRET_ACCESS_KEY / AWS_REGION of
@@ -18,7 +18,7 @@
 #                    (nixos-iac hosts/bob: pause | reprise | etat)
 #   banc-kuma        KUMA_USER / KUMA_PASS (KeePass « Kuma »): pauses Kuma
 #                    monitor 5 « qwen4 (llama-server, bob) » during the window, since the
-#                    bench stops Ollama on purpose. Kuma has a single account,
+#                    bench stops the server on purpose. Kuma has a single account,
 #                    so this is the admin login. Optional: without it (or if
 #                    pip fails) the bench runs and the monitor pages as before.
 #   banc-ntfy        token of the ntfy user `banc-modeles`, write-only to the
@@ -26,8 +26,8 @@
 #                    Optional: without it the summary is only in the log.
 #
 # backoffLimit 0 and restartPolicy Never on purpose: a retry would pause
-# Ollama a second time. A crash between pause and reprise is covered on
-# bob's side — the 2 h safety timer restarts Ollama whatever happens here.
+# the chat a second time. A crash between pause and reprise is covered on
+# bob's side — the 2 h safety timer restarts the server whatever happens here.
 apiVersion: batch/v1
 kind: CronJob
 metadata:

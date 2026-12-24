@@ -2,12 +2,12 @@
 """The bench script: always the same one, for every measurement.
 
 Runs in the « banc » container of a disposable Job created by veille.py, next
-to the server under test (Ollama or llama.cpp, container « serveur », a native
+to the server under test (llama.cpp, container « serveur », a native
 sidecar). Standard library only: the image is python:3.13-slim.
 
 Two modes (BANC_MODE):
   prefetch  downloads the model into bob's cache (/cache), WITHOUT a GPU,
-            while the host's Ollama is still serving the site's chat;
+            while the host's chat server is still answering the site;
   mesure    tokens per second, time to first token, video memory,
             then the quality suites (/banc/test-*.json).
 
@@ -29,8 +29,7 @@ import time
 import urllib.error
 import urllib.request
 
-ENGINE = os.environ["BANC_MOTEUR"]            # ollama | llamacpp
-SOURCE = os.environ["BANC_SOURCE"]            # qwen3:8b | unsloth/X-GGUF:Q4_K_M | X-GGUF:Q4_K_M|Q8_0
+SOURCE = os.environ["BANC_SOURCE"]            # unsloth/X-GGUF:Q4_K_M | X-GGUF:Q4_K_M|Q8_0
 URL = os.environ.get("BANC_URL", "")
 CACHE = "/cache"
 ARCHIVE = "/archive"       # the NAS copy; mounted only when the NAS answers
@@ -165,41 +164,27 @@ def check_room(to_download):
 
 
 def prefetch():
-    if ENGINE == "llamacpp":
-        # « Q4_K_M|Q8_0 »: the first quantization present wins. Some repos
-        # (ggml-org) only publish Q8_0 and BF16 for small models.
-        repo, quants = SOURCE.rsplit(":", 1)
-        for quant in quants.split("|"):
-            if files := gguf_files(repo, quant):
-                break
-        else:
-            return result(statut="introuvable", detail=f"aucun GGUF {quants} dans {repo}")
-        size = sum(f.get("size", 0) for f in files)
-        if PARAMS.get("rempli") and (top := max_context(repo)) and top < CONTEXT:
-            return result(statut="contexte_trop_grand", quant=quant, taille_go=round(size / 1e9, 1), contexte_max=top)
-        if size / 1e9 > MAX_SIZE_GB:
-            return result(statut="trop_gros", quant=quant, taille_go=round(size / 1e9, 1))
-        base = f"{CACHE}/gguf/{repo}"
-        missing = sum(f["size"] for f in files if not os.path.exists(f"{base}/{f['path']}"))
-        if missing:
-            check_room(missing)
-        for f in files:
-            fetch(repo, f["path"], f["size"], f"{CACHE}/gguf/{repo}/{f['path']}")
-        return result(statut="ok", quant=quant, taille_go=round(size / 1e9, 1),
-                      fichier=f"gguf/{repo}/{files[0]['path']}")
-    wait_for_server(600)
-    # The size is only known once pulled: no room at all, no pull.
-    check_room(0)
-    log(f"ollama pull {SOURCE}")
-    http("POST", f"{URL}/api/pull", {"model": SOURCE, "stream": False}, timeout=3 * 3600)
-    tags = {m["name"]: m for m in http("GET", f"{URL}/api/tags").get("models", [])}
-    tag = tags.get(SOURCE) or tags.get(SOURCE + ":latest") or {}
-    size = tag.get("size") or 0
-    # « qwen3:8b » does not say its quantization, Ollama does (Q4_K_M, MXFP4…).
-    quant = (tag.get("details") or {}).get("quantization_level") or None
+    # « Q4_K_M|Q8_0 »: the first quantization present wins. Some repos
+    # (ggml-org) only publish Q8_0 and BF16 for small models.
+    repo, quants = SOURCE.rsplit(":", 1)
+    for quant in quants.split("|"):
+        if files := gguf_files(repo, quant):
+            break
+    else:
+        return result(statut="introuvable", detail=f"aucun GGUF {quants} dans {repo}")
+    size = sum(f.get("size", 0) for f in files)
+    if PARAMS.get("rempli") and (top := max_context(repo)) and top < CONTEXT:
+        return result(statut="contexte_trop_grand", quant=quant, taille_go=round(size / 1e9, 1), contexte_max=top)
     if size / 1e9 > MAX_SIZE_GB:
         return result(statut="trop_gros", quant=quant, taille_go=round(size / 1e9, 1))
-    result(statut="ok", quant=quant, taille_go=round(size / 1e9, 1))
+    base = f"{CACHE}/gguf/{repo}"
+    missing = sum(f["size"] for f in files if not os.path.exists(f"{base}/{f['path']}"))
+    if missing:
+        check_room(missing)
+    for f in files:
+        fetch(repo, f["path"], f["size"], f"{CACHE}/gguf/{repo}/{f['path']}")
+    result(statut="ok", quant=quant, taille_go=round(size / 1e9, 1),
+           fichier=f"gguf/{repo}/{files[0]['path']}")
 
 
 # --------------------------------------------------------------------------
@@ -314,8 +299,8 @@ class DoesNotFit(RuntimeError):
 
 
 def wait_for_server(timeout):
-    """Ready = /api/version (Ollama) or /health 200 (llama.cpp, which loads the
-    model BEFORE answering 200: so this delay is the load time).
+    """Ready = /health 200. llama.cpp loads the model BEFORE answering 200: so
+    this delay is the load time.
 
     A llama.cpp that runs out of memory dies in 1 to 2 s and Kubernetes
     restarts it with a doubling back-off (10, 20, 40, 80 s…). Each restart
@@ -323,7 +308,6 @@ def wait_for_server(timeout):
     almost 5 min on one card (2026-10-31). So we count deaths while
     loading: two deaths, or 90 s since the first without ever answering
     200, and it is a failure. A model that fits never dies."""
-    path = "/api/version" if ENGINE == "ollama" else "/health"
     seen_loading, loading = False, False
     deaths, first_death = 0, None
     deadline = time.time() + timeout
@@ -335,7 +319,7 @@ def wait_for_server(timeout):
         if not seen_loading and time.time() - START > 120:
             raise RuntimeError("serveur jamais joignable en 120 s")
         try:
-            with urllib.request.urlopen(URL + path, timeout=5) as r:
+            with urllib.request.urlopen(URL + "/health", timeout=5) as r:
                 if r.status == 200:
                     return time.time() - START
         except urllib.error.HTTPError:          # 503 « Loading model »
@@ -382,11 +366,11 @@ class Sampler(threading.Thread):
 
 
 # --------------------------------------------------------------------------
-# Requests to the model (OpenAI-compatible API, the same for both engines)
+# Requests to the model (OpenAI-compatible API)
 # --------------------------------------------------------------------------
 
 def model_name():
-    return SOURCE if ENGINE == "ollama" else "banc"
+    return "banc"
 
 
 def stream(messages, max_tokens, timeout=600):
@@ -618,7 +602,7 @@ def suite_tools(suite):
         except OutOfTime:
             raise
         except urllib.error.HTTPError as e:
-            # A model without tool support (gemma3 in Ollama) answers 400: that
+            # A model without tool support may answer 400: that
             # is a result (« no tools »), not a bench failure.
             answer, ok, why = f"HTTP {e.code} {e.read()[:200].decode('utf-8', 'replace')}", False, "outils refusés"
         except Exception as e:
@@ -710,7 +694,7 @@ def timed_stream(question):
     The answer is requested WITHOUT reasoning (Ludo, 2026-12-17): left to
     itself, each model reasons or not, and the wait before the first word
     no longer compares from one model to the next. gpt-oss cannot turn it
-    off: Ollama sets it to its lowest level, and `reflexion_s` says so. Only
+    off, and `reflexion_s` says so. Only
     here: speed and the quality suites keep the default setting, to stay
     comparable with earlier nights."""
     body = {"model": model_name(), "messages": [{"role": "user", "content": question}],
@@ -820,19 +804,9 @@ def measure():
     try:
         ready = wait_for_server(900)
         out["pret_s"] = round(ready, 1)
-        if ENGINE == "ollama":
-            t = time.time()
-            http("POST", f"{URL}/api/generate", {"model": SOURCE, "prompt": "", "keep_alive": -1,
-                                                  "options": {"num_ctx": CONTEXT}}, timeout=900)
-            out["chargement_s"] = round(time.time() - t, 1)
-            for m in http("GET", f"{URL}/api/ps").get("models", []):
-                if m["name"] in (SOURCE, SOURCE + ":latest") and m["size"]:
-                    out["taille_go"] = round(m["size"] / 1e9, 2)
-                    out["part_gpu"] = round(m["size_vram"] / m["size"], 3)
-        else:
-            # llama.cpp loaded the model before answering 200 on /health.
-            out["chargement_s"] = out["pret_s"]
-            out["part_gpu"] = 1.0
+        # llama.cpp loaded the model before answering 200 on /health.
+        out["chargement_s"] = out["pret_s"]
+        out["part_gpu"] = 1.0
         if PARAMS.get("rempli"):
             out["perf"] = filled_performance()
         else:
