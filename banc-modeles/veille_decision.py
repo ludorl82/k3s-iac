@@ -175,8 +175,8 @@ def line(r):
     if r.get("statut") != "ok":
         return f"{r['modele']} : {r.get('statut')} {str(r.get('erreur', ''))[:90]}".rstrip()
     all_ = r["usages"]["tout"]
-    return (f"{r['modele']} : {all_['justes']} justes sur {all_['cas']}, "
-            f"{all_['ms_median'] / 1000:.1f} s par décision".replace(".", ","))
+    seconds = f"{all_['ms_median'] / 1000:.1f}".replace(".", ",")  # not the dot of « kev-0.8b »
+    return f"{r['modele']} : {all_['justes']} justes sur {all_['cas']}, {seconds} s par décision"
 
 
 def run(v):

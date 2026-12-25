@@ -214,6 +214,10 @@ class Watch(unittest.TestCase):
         results, calls = self.run_watch(prepare=busy)
         self.assertEqual((calls, vd.failed(results)), ([], ["luna"]))
 
+    def test_the_line_keeps_the_dot_of_a_model_name(self):
+        r = {"modele": "kev-0.8b", "statut": "ok", "usages": {"tout": {"justes": 35, "cas": 53, "ms_median": 253}}}
+        self.assertEqual(vd.line(r), "kev-0.8b : 35 justes sur 53, 0,3 s par décision")
+
     def test_what_is_red(self):
         self.assertEqual(vd.failed([{"modele": "a", "statut": "echec"}, {"modele": "b", "statut": "echec", "decouvert": True},
                                     {"modele": "c", "statut": "ne_rentre_pas"},
