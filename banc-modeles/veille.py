@@ -607,12 +607,15 @@ def card_split(config, vram):
     """How a run sat on its cards: [[peak, size], ...] in MiB, one pair per
     card of the set, in the set's order. The bench samples every card of bob
     (`vram.pic_mio`, keyed by nvidia-smi's index); the set's `cartes` says
-    which ones ran the model. None when a card of the set is missing."""
+    which ones ran the model. "all", in the results of before the catalogue
+    named the cards, is every card sampled. None when a card of the set is
+    missing."""
     if not isinstance(config, dict) or not isinstance(vram, dict):
         return None
     peaks, sizes = vram.get("pic_mio") or {}, vram.get("total_mio") or {}
+    cards = str(config.get("cartes", ""))
     out = []
-    for i in str(config.get("cartes", "")).split(","):
+    for i in sorted(peaks, key=int) if cards == "all" and peaks else cards.split(","):
         pair = [peaks.get(i), sizes.get(i)]
         if not all(isinstance(v, int) and not isinstance(v, bool) for v in pair):
             return None
@@ -622,11 +625,12 @@ def card_split(config, vram):
 
 def backfill_cards(rows):
     """Gives the rows measured before `vram_cartes_mio` existed their split,
-    from each run's full result, which always had it. A row is read once:
-    it keeps the key afterwards, None included. Returns True if a row changed."""
+    from each run's full result, which always had it. A row left at None is
+    read again at each pass, so a split `card_split` learns to read later is
+    not lost. Returns True if a row changed."""
     changed = False
     for r in rows:
-        if ("vram_cartes_mio" in r or r.get("statut") != "ok" or r.get("moteur") not in ENGINE_LABELS
+        if (r.get("vram_cartes_mio") is not None or r.get("statut") != "ok" or r.get("moteur") not in ENGINE_LABELS
                 or not r.get("fichier")):
             continue
         try:
@@ -634,8 +638,10 @@ def backfill_cards(rows):
         except (RuntimeError, ValueError) as e:
             log(f"card split: {r['fichier']} unreadable ({e}), tried again next time")
             continue
-        r["vram_cartes_mio"] = card_split(full.get("config"), full.get("vram"))
-        changed = True
+        split = card_split(full.get("config"), full.get("vram"))
+        if split is not None or "vram_cartes_mio" not in r:
+            r["vram_cartes_mio"] = split
+            changed = True
     return changed
 
 
