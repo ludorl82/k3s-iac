@@ -259,6 +259,12 @@ After a night with measurements (a night with nothing new says nothing):
   back through its public address after the upload: a failed upload turns
   monitor 87 red. `python3 /banc/veille.py --publier` rebuilds it from
   `index.json`.
+- **The split over the cards**, `vram_cartes_mio` on a run that worked: one
+  `[peak, size]` pair in MiB per card of the set, in the set's order
+  (`cartes` in the catalogue), taken from `vram.pic_mio`. The model's page
+  draws one bar per card. A run measured before the field existed gets it
+  from its full result at the bench's next pass, new measurements or not
+  (or at the next `--publier`).
 - **The official names**, `modeles` in the public file: for each published
   model, the name its author gives it and the author's Hugging Face repo
   (`qwen38-27b` → `Qwen3.8-27B`, `Qwen/Qwen3.8-27B`). The site shows the

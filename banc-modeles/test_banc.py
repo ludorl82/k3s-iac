@@ -65,6 +65,52 @@ class Quantization(unittest.TestCase):
         for q in ("<b>", "-x", "a b", "Q" * 21, None):
             self.assertNotIn("quant", veille.public_row({**row, "quant": q}))
 
+    VRAM = {"pic_mio": {"0": 5411, "1": 5923, "2": 14, "3": 6649},
+            "total_mio": {"0": 12288, "1": 12288, "2": 8192, "3": 12288}}
+
+    def test_the_split_names_the_cards_of_the_set_only(self):
+        split = veille.card_split({"id": "3x3060", "cartes": "0,1,3"}, self.VRAM)
+        self.assertEqual(split, [[5411, 12288], [5923, 12288], [6649, 12288]])
+        self.assertEqual(veille.card_split({"cartes": "0"}, self.VRAM), [[5411, 12288]])
+        for config, vram in (({"cartes": "0,7"}, self.VRAM), ({"cartes": "0"}, None), ("3x3060", self.VRAM),
+                             ({}, self.VRAM), ({"cartes": "0"}, {"pic_mio": {"0": 1.5}, "total_mio": {"0": 12288}})):
+            self.assertIsNone(veille.card_split(config, vram))
+
+    def test_the_split_reaches_the_public_file_only_whole(self):
+        row = {"date": "2026-12-22T05:00:12+00:00", "moteur": "llamacpp", "version": "b13409",
+               "modele": "qwen38-27b", "config": "3x3060", "statut": "ok"}
+        good = [[5411, 12288], [5923, 12288], [6649, 12288]]
+        self.assertEqual(veille.public_row({**row, "vram_cartes_mio": good})["vram_cartes_mio"], good)
+        for bad in (None, good[:2], good + [[1, 12288]], [[5411, 12288], [5923, 12288], [13000, 12288]],
+                    [[5411, 12288], [5923, 12288], [6649.5, 12288]], [[5411, 12288], [5923, 12288], [True, 12288]],
+                    [[5411, 12288], [5923, 12288], "<b>"], [[5411, 12288], [5923, 12288], [-1, 12288]],
+                    [[5411, 12288], [5923, 12288], [5, 5]]):
+            self.assertNotIn("vram_cartes_mio", veille.public_row({**row, "vram_cartes_mio": bad}))
+        self.assertNotIn("vram_cartes_mio",
+                         veille.public_row({**row, "statut": "ne_rentre_pas", "vram_cartes_mio": good}))
+
+    def test_older_rows_get_their_split_once(self):
+        full = {"config": {"id": "3x3060", "cartes": "0,1,3"}, "vram": self.VRAM}
+        rows = [{"moteur": "llamacpp", "statut": "ok", "fichier": "resultats/a.json"},
+                {"moteur": "llamacpp", "statut": "ne_rentre_pas", "fichier": "resultats/b.json"},
+                {"moteur": "ollama", "statut": "ok", "fichier": "resultats/c.json"},
+                {"moteur": "llamacpp", "statut": "ok", "fichier": "resultats/d.json", "vram_cartes_mio": None}]
+        with mock.patch.object(veille, "s3_read", return_value=full) as read:
+            self.assertTrue(veille.backfill_cards(rows))
+            self.assertFalse(veille.backfill_cards(rows))
+        read.assert_called_once_with("resultats/a.json", {})
+        self.assertEqual(rows[0]["vram_cartes_mio"], [[5411, 12288], [5923, 12288], [6649, 12288]])
+        self.assertNotIn("vram_cartes_mio", rows[1])
+        with mock.patch.object(veille, "s3_read", return_value=full), \
+                mock.patch.object(veille, "s3_write") as written, mock.patch.object(veille, "CONTEXT_ROWS", []):
+            self.assertTrue(veille.catch_up([{"moteur": "llamacpp", "statut": "ok", "fichier": "resultats/f.json"}]))
+            self.assertFalse(veille.catch_up(rows))
+        self.assertEqual([c.args[0] for c in written.call_args_list], ["index.json"])
+        with mock.patch.object(veille, "s3_read", side_effect=RuntimeError("s3")):
+            late = [{"moteur": "llamacpp", "statut": "ok", "fichier": "resultats/e.json"}]
+            self.assertFalse(veille.backfill_cards(late))
+        self.assertNotIn("vram_cartes_mio", late[0])
+
 
 class OfficialNames(unittest.TestCase):
     ROW = {"date": "2026-12-22T05:00:12+00:00", "moteur": "llamacpp", "version": "b13409",
