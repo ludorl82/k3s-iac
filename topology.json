@@ -73,7 +73,7 @@
     {
       "from": "workload:bge-m3/bge-m3",
       "kind": "pinned-to",
-      "to": "host:vega"
+      "to": "host:luna"
     },
     {
       "from": "route:bge-m3/bge-m3",

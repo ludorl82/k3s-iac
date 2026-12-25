@@ -1,11 +1,14 @@
 # Frigate NVR. Stateless on the node since 2026-10-24: the data is on the
 # QNAP (storage.yaml), so the pod could run on any node with an NVIDIA card.
-# Pinned to vega since 2026-12-24 (Ludo's call): the services that stay up
-# share its RTX 3050 (Frigate, bge-m3, the voice), stella's card is left whole
-# to the benches and bob's to the chat model. With vega down, Frigate waits:
-# to run it elsewhere meanwhile, change the hostname below. Before that
-# it was pinned to one host by its local /home/ludorl82/opt/frigate (luna
-# 2026-10-18, ludotheque 2026-10-17, encodeur before).
+# Pinned to luna since 2026-12-25 (Ludo's call): luna's RTX 3050 6 GB is for
+# Frigate and the embeddings (bge-m3/) and nothing else, about 1.5 GB of it
+# used. There is no device plugin, so nothing enforces that: it holds because
+# no other manifest asks for luna's card (voice on vega, transcription on
+# stella, benches on bob/stella/vega, the decision models' bench on luna's CPU
+# only). Do not add a third. With luna down, Frigate waits: to run it
+# elsewhere meanwhile, change the hostname below (vega and stella keep the
+# ports open). Before that it was on vega (2026-12-24), and until 2026-10-24
+# one host held its data in /home/ludorl82/opt/frigate.
 #
 # Three containers share the pod:
 #   - frigate: the NVR. Its /config is a local emptyDir; `restore` (init)
@@ -19,9 +22,9 @@
 # the node, nothing else to pull.
 #
 # hostNetwork keeps 1984/5000/8554/8555 bound on the node's IP so HA and any
-# RTSP/WebRTC consumers see stable ports; every GPU node opens them in its
+# RTSP/WebRTC consumers see stable ports; the GPU nodes open them in their
 # firewall (nixos-iac modules/frigate-host.nix). The camera (192.168.50.73)
-# answers from all three GPU nodes, checked 2026-10-24.
+# answers from luna, on its own VLAN50 leg (checked 2026-12-25).
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -47,13 +50,18 @@ spec:
       hostNetwork: true
       dnsPolicy: ClusterFirstWithHostNet
       terminationGracePeriodSeconds: 60
+      # luna is cordoned while an arcade VM runs (nixos-iac hosts/luna, game
+      # mode). Without this, a new pod (Renovate, a crash, a sync) would wait
+      # for the game to end.
+      tolerations:
+        - { key: node.kubernetes.io/unschedulable, operator: Exists, effect: NoSchedule }
       affinity:
         nodeAffinity:
           requiredDuringSchedulingIgnoredDuringExecution:
             nodeSelectorTerms:
               - matchExpressions:
                   - { key: gpu, operator: In, values: [nvidia] }
-                  - { key: kubernetes.io/hostname, operator: In, values: [vega] }
+                  - { key: kubernetes.io/hostname, operator: In, values: [luna] }
       initContainers:
         - name: restore
           image: ghcr.io/blakeblackshear/frigate:0.18.4-tensorrt
@@ -79,6 +87,10 @@ spec:
             - { name: rtsp, containerPort: 8554 }
             - { name: webrtc-tcp, containerPort: 8555 }
             - { name: webrtc-udp, containerPort: 8555, protocol: UDP }
+          # luna's CPU is also the guests' and the benches': a floor, so a
+          # busy neighbour cannot starve the recorder. No ceiling.
+          resources:
+            requests: { cpu: 500m, memory: 2Gi }
           livenessProbe:
             httpGet:
               path: /api/version
@@ -121,6 +133,8 @@ spec:
                 wait "$pid"
                 sleep 5
               done
+          resources:
+            requests: { cpu: 500m, memory: 256Mi }
           volumeMounts:
             - { name: nas, mountPath: /media/frigate, subPath: media }
         - name: state

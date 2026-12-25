@@ -36,7 +36,7 @@ patches:
         path: /metadata/annotations
         value: { argocd.argoproj.io/compare-options: IgnoreExtraneous }
   # The question is embedded by bge-m3, the model that built the index: on
-  # vega since 2026-12-10 (bge-m3/, same GGUF as bob's Ollama had), through
+  # luna since 2026-12-25 (bge-m3/, same GGUF as bob's Ollama had), through
   # the OpenAI route. mcp-servers@59468cd reads both response shapes.
   - target: { kind: Deployment, name: articles-mcp }
     patch: |-

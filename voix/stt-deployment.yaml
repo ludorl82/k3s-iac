@@ -2,7 +2,7 @@
 # over Wyoming (Ludo's decision, 2026-12-24). See README.md, « Transcription ».
 #
 # On stella: the model holds 4.5 to 5 GB of the RTX 3060 Laptop (6 GB), which
-# vega's card, shared with Frigate, bge-m3 and the voice, does not have. It has
+# vega's card, next to the voice, does not have. It has
 # stella's card to itself: a bench run by hand on stella would find it taken.
 apiVersion: apps/v1
 kind: Deployment
