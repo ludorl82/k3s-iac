@@ -232,6 +232,68 @@ class Run(unittest.TestCase):
         with self.assertRaises(ValueError):
             veille_voix.manifest(m, "cv-qc-v1", "bob", self.NOW)
 
+    ROW = {"modele": "hf-parakeet-tdt-0.6b-v3", "depot": "nvidia/parakeet-tdt-0.6b-v3", "jeu": "cv-qc-v1",
+           "date": "2026-12-23T05:30:00+00:00", "noeud": "vega", "carte": "NVIDIA GeForce RTX 3050",
+           "carte_mio": 6144, "statut": "ok", "clips": 400, "wer": 0.0696, "cer": 0.025, "exactes": 249,
+           "delai_median_s": 0.075, "delai_p90_s": 0.092, "temps_reel": 77.0, "chargement_s": 12.8,
+           "vram_pic_mio": 1286, "erreur": "x", "torch": "2.16", "occupe_avant_mio": 900, "du_nas": True}
+
+    def test_the_public_row_is_an_allowlist(self):
+        cat = veille_voix.catalogue()
+        self.assertEqual(veille_voix.public_row(self.ROW, cat), {
+            "date": "2026-12-23", "modele": "parakeet-tdt-0.6b-v3", "depot": "nvidia/parakeet-tdt-0.6b-v3",
+            "jeu": "cv-qc-v1", "carte": "RTX 3050", "carte_go": 6, "statut": "ok", "clips": 400, "wer": 0.0696,
+            "cer": 0.025, "exactes": 249, "delai_median_s": 0.075, "delai_p90_s": 0.092, "temps_reel": 77.0,
+            "chargement_s": 12.8, "vram_pic_mio": 1286})
+        no_fit = veille_voix.public_row({**self.ROW, "statut": "ne_rentre_pas", "erreur": "CUDA out of memory"}, cat)
+        self.assertEqual(sorted(no_fit), ["carte", "carte_go", "date", "depot", "jeu", "modele", "statut"])
+        before_the_node = {k: v for k, v in self.ROW.items() if k != "noeud"}
+        self.assertIsNotNone(veille_voix.public_row(before_the_node, cat))
+
+    def test_what_the_public_file_leaves_out(self):
+        cat = veille_voix.catalogue()
+        for change in ({"carte": "NVIDIA GeForce RTX 3060 Laptop GPU"}, {"carte": "NVIDIA GeForce RTX 3060"},
+                       {"carte": None}, {"carte_mio": None}, {"noeud": "bob"}, {"statut": "echec"},
+                       {"jeu": "maison"}, {"modele": "<script>"}, {"depot": "not a repo"}, {"wer": "0.07"},
+                       {"date": "yesterday"}):
+            self.assertIsNone(veille_voix.public_row({**self.ROW, **change}, cat), change)
+
+    def test_the_public_file_keeps_the_latest_row_of_a_model_and_card(self):
+        cat = veille_voix.catalogue()
+        newer = {**self.ROW, "date": "2026-12-26T05:30:00+00:00", "wer": 0.06}
+        bigger = {**self.ROW, "carte_mio": 8192, "noeud": "stella"}
+        laptop = {**self.ROW, "carte": "NVIDIA GeForce RTX 3060 Laptop GPU", "noeud": "stella"}
+        public = veille_voix.public_file([newer, self.ROW, bigger, laptop], cat, "now")
+        self.assertEqual([(r["carte_go"], r["wer"]) for r in public["mesures"]], [(6, 0.06), (8, 0.0696)])
+        self.assertEqual((public["schema"], public["genere"], public["jeux"]), (1, "now", ["cv-qc-v1"]))
+        self.assertNotIn("vega", json.dumps(public))
+
+    def test_publishing_uploads_then_reads_back(self):
+        cat, sent = veille_voix.catalogue(), []
+
+        class V:
+            PLAN_ONLY = False
+            log = staticmethod(lambda msg: None)
+            upload_r2 = staticmethod(lambda body, target: sent.append((json.loads(body), target)) or True)
+            get_json = staticmethod(lambda url: {"genere": sent[-1][0]["genere"]})
+        env = {"BANC_VOIX_PUBLIC_R2": "s3://b/banc/voix.json", "BANC_VOIX_PUBLIC_URL": "https://x/banc/voix.json"}
+        old = {k: os.environ.get(k) for k in env}
+        try:
+            for k in env:
+                os.environ.pop(k, None)
+            self.assertTrue(veille_voix.publish(V, [self.ROW], cat))       # no target: nothing to do
+            self.assertEqual(sent, [])
+            os.environ.update(env)
+            self.assertTrue(veille_voix.publish(V, [self.ROW], cat))
+            self.assertEqual((len(sent[0][0]["mesures"]), sent[0][1]), (1, "s3://b/banc/voix.json"))
+            V.get_json = staticmethod(lambda url: {"genere": "older"})
+            self.assertFalse(veille_voix.publish(V, [self.ROW], cat))      # the site still serves the old file
+            V.upload_r2 = staticmethod(lambda body, target: False)
+            self.assertFalse(veille_voix.publish(V, [self.ROW], cat))
+        finally:
+            for k, v in old.items():
+                os.environ.pop(k, None) if v is None else os.environ.__setitem__(k, v)
+
     def test_what_did_not_fit_is_asked_again_on_another_card(self):
         cat = veille_voix.catalogue()
         node, m = cat["veille"]["noeud"], cat["modeles"][0]

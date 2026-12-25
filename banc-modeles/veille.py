@@ -917,13 +917,14 @@ def public_context_row(r):
     return out
 
 
-def upload_r2(body):
+def upload_r2(body, target=None):
     """Drops the file into the R2 bucket served by the Worker labodeludo-live
     (cloudflare-iac). It is the only target since 2026-12-19: the site is
     on Cloudflare Pages, which takes no file dropped beside it, and the S3
     copy was stopped. Without the R2 key (Secret banc-modeles-r2), the upload
-    is a failure: nothing else would publish the file."""
-    target = os.environ.get("BANC_PUBLIC_R2")
+    is a failure: nothing else would publish the file. `target`: another
+    file of the same bucket (the speech bench's, veille_voix.py)."""
+    target = target or os.environ.get("BANC_PUBLIC_R2")
     key, secret, endpoint = (os.environ.get(k) for k in ("R2_ACCESS_KEY_ID", "R2_SECRET_ACCESS_KEY", "R2_ENDPOINT"))
     if not (key and secret and endpoint):
         log("public file: R2 key missing (Secret banc-modeles-r2), nothing published")

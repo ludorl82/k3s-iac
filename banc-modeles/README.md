@@ -361,8 +361,16 @@ clips one at a time, the way a voice assistant does.
   words on both sides, no punctuation), exact sentences, keys found, time per
   clip (median, 90th percentile), times real time, loading time, video memory.
 - Result: one `STT-RESULTAT {json}` line in the Job's log, and every
-  transcript in `/var/lib/banc-voix/resultats` on the node. Nothing is
-  published on the site.
+  transcript in `/var/lib/banc-voix/resultats` on the node.
+- Public file: `banc/voix.json` in the R2 bucket `labodeludo-live`, read by
+  https://labodeludo.dev/banc/voix/. Rebuilt from `voix-index.json` at the end
+  of every run of the watch (`python3 veille_voix.py --publier` does only
+  that), read back through its public address: a failed upload is red in
+  Cronicle. Allowlist of fields (model, repo, set, card, status, numbers), the
+  latest row of each model and card; no error text, no node name, no
+  transcript. Only the rows measured on a card of `veille.cartes_publiees`
+  (RTX 3050, Ludo 2026-12-25) on a node of `noeuds_permis`: the rest stays in
+  the bucket.
 
 A model fine-tuned on Common Voice (the Québec Whisper) may have seen some of
 `cv-qc-v1`: its score there is an upper bound. The household set settles it.
