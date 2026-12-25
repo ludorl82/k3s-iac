@@ -23,10 +23,12 @@
     "noeud": "stella",
     "noeuds_permis": ["stella", "vega"],
     "cartes_publiees": ["RTX 3050"],
-    "pause_doc": "Everything that holds the cards of the speech nodes: the house's speech models (Home Assistant's ears and voice). Scaled to zero while the watch measures, then put back (veille_voix.py), so that the bench has both cards to itself, whole (Ludo, 2026-12-25). The house's relay falls back by itself meanwhile (voix/relais); Frigate and bge-m3 are on luna since 2026-12-25 and are never paused.",
+    "pause_doc": "Everything that holds the cards of the speech nodes: the house's speech models (Home Assistant's ears and voice). Scaled to zero while the watch measures, then put back (veille_voix.py), so that the bench has both cards to itself, whole (Ludo, 2026-12-25). The house's relay falls back by itself meanwhile (voix/relais); Frigate and bge-m3 are on luna since 2026-12-25: they carry si_pod (a label selector) and are paused only when one of their pods runs on a speech node (noeuds_permis), which is where they go back to if luna is down.",
     "pause": [
       {"noeud": "stella", "namespace": "voix", "deployment": "stt"},
-      {"noeud": "vega", "namespace": "voix", "deployment": "voix"}
+      {"noeud": "vega", "namespace": "voix", "deployment": "voix"},
+      {"si_pod": "app=frigate", "namespace": "frigate", "deployment": "frigate"},
+      {"si_pod": "app=bge-m3", "namespace": "bge-m3", "deployment": "bge-m3"}
     ],
     "jeu": "cv-qc-v1",
     "par_nuit": 2,

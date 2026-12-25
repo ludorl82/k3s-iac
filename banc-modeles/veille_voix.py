@@ -110,6 +110,17 @@ def scale(v, target, replicas=None):
     v.k8s("PUT", path, current)
 
 
+def holds_a_speech_card(v, watch, target):
+    """A service with `si_pod` (Frigate, bge-m3: they live on luna) is paused
+    only when one of its pods runs on a speech node, where it would hold the
+    card. One without it is the house's speech: always there."""
+    if not target.get("si_pod"):
+        return True
+    pods = v.k8s("GET", f"/api/v1/namespaces/{target['namespace']}/pods"
+                        f"?labelSelector={urllib.parse.quote(target['si_pod'])}")["items"]
+    return any(p["spec"].get("nodeName") in watch["noeuds_permis"] for p in pods)
+
+
 def pause(v, watch, state):
     """Frees the cards before the measurements: every service of `pause` (the
     house's speech models on the speech nodes) goes to zero. Written to the
@@ -119,6 +130,8 @@ def pause(v, watch, state):
     note = {}
     for target in watch.get("pause") or []:
         name = f"{target['namespace']}/{target['deployment']}"
+        if not holds_a_speech_card(v, watch, target):
+            continue                     # elsewhere: nothing of ours to free
         wanted, _ = scale(v, target)
         if not wanted:
             continue                     # already stopped by someone: not ours to restart

@@ -11,7 +11,8 @@
 # watch scales both to zero for the time of its measurements and puts them
 # back (« pause » in stt-catalogue.json, voix/rbac-banc.yaml): the house's
 # relay falls back by itself meanwhile. Frigate and bge-m3 are on luna since
-# 2026-12-25, never paused.
+# 2026-12-25: paused too, but only when one of their pods is back on stella
+# or vega (si_pod; rbac-banc.yaml in frigate/ and bge-m3/).
 #
 # suspend: true - scheduling owned by Cronicle (« Banc d'essai de la voix »):
 # kubectl create job -n banc-modeles --from=cronjob/banc-voix.

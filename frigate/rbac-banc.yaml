@@ -1,0 +1,34 @@
+# The speech bench's watch (banc-modeles, ServiceAccount banc-veille) scales
+# the cameras to zero while it measures, ONLY when their pod runs on a speech
+# node (stella, vega) and so holds a card the bench needs; on luna, their
+# place since 2026-12-25, they are left alone (banc-modeles/veille_voix.py,
+# « pause » and si_pod in stt-catalogue.json; Ludo, 2026-12-25).
+# Reading the pods tells where they run; the Scale subresource of that one
+# Deployment is all the watch may change.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: banc-pause
+  namespace: frigate
+rules:
+  - apiGroups: [""]
+    resources: ["pods"]
+    verbs: ["list"]
+  - apiGroups: ["apps"]
+    resources: ["deployments/scale"]
+    resourceNames: ["frigate"]
+    verbs: ["get", "update"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: banc-pause
+  namespace: frigate
+subjects:
+  - kind: ServiceAccount
+    name: banc-veille
+    namespace: banc-modeles
+roleRef:
+  kind: Role
+  name: banc-pause
+  apiGroup: rbac.authorization.k8s.io
