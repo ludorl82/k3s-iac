@@ -2,11 +2,12 @@
 
 One question, measured at night instead of read elsewhere: **does this model
 run on a gamer's card?** bob has three 12 GB RTX 3060. Each model is
-measured twice: on **one** card (`1x3060`, the gamer's card) and on all
-**three** (`3x3060`, 36 GB).
+measured on **one** card (`1x3060`, the gamer's card), on **two** (`2x3060`,
+24 GB, since 2026-12-25) and on all **three** (`3x3060`, 36 GB).
 
-Since 2026-12-18 bob holds a fourth card, an RTX 3050 8 GB (index 2). The two
-configs therefore name their cards (`NVIDIA_VISIBLE_DEVICES` = `0` and `0,1,3`)
+Since 2026-12-18 bob holds a fourth card, an RTX 3050 8 GB (index 2). The
+configs therefore name their cards (`NVIDIA_VISIBLE_DEVICES` = `0`, `0,3` and
+`0,1,3`)
 instead of `all`, so that `3x3060` stays three 3060s and the numbers stay
 comparable from week to week. The indices follow PCI order: check them with
 `nvidia-smi --query-gpu=index,pci.bus_id,name --format=csv` whenever a card is
@@ -24,6 +25,11 @@ models that name it.
 llama.cpp is measured on its **numbered releases** (v1.2.0), one every week or
 two, since 2026-12-24 (Ludo). Until then the bench followed the `bNNNNN` builds,
 published at almost every change merged: rows older than that date carry one.
+
+`2x3060` is `0,3`: the two cards in full slots, neither of them the one held at
+130 W (index 1). A model that names its `configs` is measured on two cards when
+its weights are under that config's `poids_max_go`. That limit, 22.5 GB, is an
+estimate between the two measured ones: correct it when a night says otherwise.
 
 ## How a night goes
 
@@ -193,7 +199,7 @@ every new engine version and every new `suites.version`; otherwise measured
 once per engine.
 
 Optional, per model: `configs` (the only configurations it can fit on,
-e.g. `["3x3060"]`), `taille_max_go` (overrides the global limit), `minutes`
+e.g. `["2x3060", "3x3060"]`), `taille_max_go` (overrides the global limit), `minutes`
 (overrides `minutes_par_mesure`, for a slow model that reasons) and
 `args_llamacpp` (appended to the llama-server command line, e.g. `-ot
 per_layer_token_embd=CPU` to keep qwen4's n-gram table in RAM as in
@@ -282,8 +288,8 @@ in the GGUF headers, a few MB, before any download):
   `decouverte.table_ram_max_go`; the server then gets `-ot
   per_layer_token_embd=CPU`, as in prod;
 - the rest must fit on the cards, under a config's `poids_max_go`. Up to what
-  three cards hold, the model runs on `1x3060` and `3x3060`; above, it is
-  not measured;
+  three cards hold, the model runs on all three configs (« does not fit » is an
+  answer too); above, it is not measured;
 - the first of `quants` that fits is the one measured. Nothing fits: a line in
   the log, and no place taken in the night. A weight that cannot be read turns
   monitor 87 red, unless the repo asks for a licence.
