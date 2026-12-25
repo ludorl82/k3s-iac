@@ -465,6 +465,13 @@ State in the bucket: `decision-etat.json`, `decision-index.json`. Red in
 Cronicle: a model of the catalogue without a measurement, a kept model the NAS
 did not take, or luna not prepared.
 
+**Frigate and bge-m3 live on luna** since 2026-12-25 and stay there during a
+run: they are pods, `preparer` only moves VMs. Measured on 2026-12-25 on vega
+(same Xeon W-2135) just before the move: Frigate's three containers took about
+0.45 core of 12 threads and 2.0 GB of RAM, bge-m3 idle 0.002 core and 0.8 GB.
+The card is theirs; the bench stays on the CPU. Times measured from that day on
+carry that neighbour.
+
 First figures, by hand, 2026-12-24, luna with its guests still there, 6
 threads, 53 cases:
 

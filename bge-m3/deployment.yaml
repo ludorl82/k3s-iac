@@ -1,11 +1,12 @@
 # bge-m3 : les plongements (embeddings) de la recherche du site, d'articles-mcp
-# et de l'index des articles, servis par llama.cpp sur la RTX 3050 de vega.
+# et de l'index des articles, servis par llama.cpp sur la RTX 3050 de luna.
 #
 # Pourquoi ici et plus dans l'Ollama de bob (2026-12-10, Ludo : « on peut
 # déplacer bge-m3 sur un autre serveur, pas bob ni luna ») : qwen4 à 256k
 # prend les trois 3060 de bob (34,4 Go mesurés, ~1 Go libre par carte), il ne
-# reste plus de place pour bge-m3 à côté. vega a sa 3050 6 Go vide et est
-# étiquetée gpu=nvidia ; bge-m3 y prend ~1,5 Go.
+# reste plus de place pour bge-m3 à côté. D'abord sur la 3050 de vega ; depuis
+# le 2026-12-25 (Ludo) sur celle de luna, qu'il partage avec Frigate seulement
+# (frigate/deployment.yaml) : bge-m3 y prend ~1,1 Go, Frigate ~0,4 Go, sur 6.
 #
 # LES MÊMES OCTETS qu'avant : gpustack/bge-m3-GGUF bge-m3-FP16.gguf a le
 # sha256 du blob qu'Ollama servait sur bob (daec91ff…). Mesuré le 2026-12-10,
@@ -21,8 +22,8 @@
 #   - Worker du site  : https://ollama.tptpt.net/v1/embeddings, que le
 #                       tunnel envoie ici (cloudflare-iac tunnels.tf)
 #
-# Le modèle (1,16 Go) est téléchargé une fois dans /var/lib/bge-m3 de vega
-# par l'initContainer, vérifié par sha256 ; une réinstallation de vega le
+# Le modèle (1,16 Go) est téléchargé une fois dans /var/lib/bge-m3 de luna
+# par l'initContainer, vérifié par sha256 ; une réinstallation de luna le
 # retélécharge.
 apiVersion: apps/v1
 kind: Deployment
@@ -42,7 +43,11 @@ spec:
         app: bge-m3
     spec:
       nodeSelector:
-        kubernetes.io/hostname: vega
+        kubernetes.io/hostname: luna
+      # luna est « cordonnée » pendant qu'une arcade roule : un nouveau pod
+      # doit quand même pouvoir s'y placer.
+      tolerations:
+        - { key: node.kubernetes.io/unschedulable, operator: Exists, effect: NoSchedule }
       # nvidia-cdi : seule variante qui monte le pilote sur NixOS (frigate/runtimeclass.yaml).
       runtimeClassName: nvidia-cdi
       automountServiceAccountToken: false
