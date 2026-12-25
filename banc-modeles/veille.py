@@ -785,7 +785,7 @@ SUITES = {"base": "test-base.json", "outils-ha": "test-outils-ha.json",
           "outils-mcp": "test-outils-mcp.json"}
 SUITE_LABELS = {"base": "base", "outils-ha": "outils", "quebecois": "québécois",
                 "nuit-verdicts": "verdicts de nuit", "outils-mcp": "outils MCP"}
-CARD_LABELS = {"1x3060": "1 carte", "3x3060": "3 cartes", "3x3060-1x3050": "4 cartes"}
+CARD_LABELS = {"1x3060": "1 carte", "2x3060": "2 cartes", "3x3060": "3 cartes", "3x3060-1x3050": "4 cartes"}
 STATUS_LABELS = {"ne_rentre_pas": "n'entre pas", "trop_gros": "trop gros", "echec": "échec",
                  "contexte_trop_grand": "plus que son maximum",
                  "introuvable": "introuvable", "non_supporte": "non pris en charge par le moteur"}

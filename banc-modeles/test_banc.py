@@ -216,7 +216,7 @@ class Placement(unittest.TestCase):
         for cards in (5, 24.7, 34):
             place, _ = self.place(Q4_K_M=(cards, 0))
             self.assertNotIn("args_llamacpp", place)
-            self.assertEqual([i["config"]["id"] for i in self.plan(place)], ["1x3060", "3x3060"])
+            self.assertEqual([i["config"]["id"] for i in self.plan(place)], ["1x3060", "2x3060", "3x3060"])
 
     def test_the_first_quantization_that_fits(self):
         self.assertEqual(self.place(Q4_K_M=(20, 0), Q8_0=(35, 0))[0]["llamacpp"], "o/r:Q4_K_M")
@@ -315,11 +315,11 @@ class Plan(unittest.TestCase):
         # Ludo, 2026-12-24: the results are those of one kind of card. Bob's
         # RTX 3050 (index 2) is in no config, so no Job ever sees it.
         _, plan = veille.make_plan({})
-        self.assertEqual({i["config"]["id"] for i in plan}, {"1x3060", "3x3060"})
-        self.assertEqual({c["cartes"] for c in veille.CATALOG["configs"]}, {"0", "0,1,3"})
+        self.assertEqual({i["config"]["id"] for i in plan}, {"1x3060", "2x3060", "3x3060"})
+        self.assertEqual({c["cartes"] for c in veille.CATALOG["configs"]}, {"0", "0,3", "0,1,3"})
         for m in veille.CATALOG["modeles"]:
-            self.assertLessEqual(set(m.get("configs", [])), {"1x3060", "3x3060"}, m["id"])
-        self.assertEqual({i["config"]["id"] for i in plan if i["modele"]["id"] == "hf-new"}, {"1x3060", "3x3060"})
+            self.assertLessEqual(set(m.get("configs", [])), {"1x3060", "2x3060", "3x3060"}, m["id"])
+        self.assertEqual({i["config"]["id"] for i in plan if i["modele"]["id"] == "hf-new"}, {"1x3060", "2x3060", "3x3060"})
 
     def test_keys_are_unique(self):
         keys = [i["cle"] for i in veille.make_plan({})[1]]
@@ -508,7 +508,7 @@ class Contexts(unittest.TestCase):
         plan = veille.context_plan("b1", {})
         self.assertEqual(len(plan), len({i["cle"] for i in plan}))
         self.assertTrue(all(i["modele"].get("reference") or i["modele"].get("contextes") for i in plan))
-        self.assertEqual({i["config"]["id"] for i in plan}, {"1x3060", "3x3060"})
+        self.assertEqual({i["config"]["id"] for i in plan}, {"1x3060", "2x3060", "3x3060"})
         self.assertEqual([i["contexte"] for i in plan[:4]], [8192, 32768, 131072, 262144])
         state = {}
         for i in plan:
