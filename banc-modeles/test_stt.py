@@ -177,11 +177,11 @@ class Run(unittest.TestCase):
     """One run of the watch, with the cluster and the bucket played."""
     NOW = dt.datetime(2026, 12, 24, tzinfo=dt.timezone.utc)
 
-    def watch(self, answers, state=None, plan_only=False, replicas=1, calls=None):
+    def watch(self, answers, state=None, plan_only=False, replicas=1, calls=None, elsewhere="luna"):
         files = {"voix-etat.json": state or {}, "voix-index.json": []}
         jobs, sent = [], []
         services = {name: {"spec": {"replicas": replicas}, "status": {"replicas": replicas}}
-                    for name in ("voix/stt", "voix/voix")}
+                    for name in ("voix/stt", "voix/voix", "frigate/frigate", "bge-m3/bge-m3")}
         calls = [] if calls is None else calls
 
         class V:
@@ -195,6 +195,9 @@ class Run(unittest.TestCase):
 
             @staticmethod
             def k8s(method, path, body=None):
+                if "/pods?" in path:             # where Frigate and bge-m3 run
+                    assert path.split("=", 1)[1] in ("app%3Dfrigate", "app%3Dbge-m3"), path
+                    return {"items": [{"spec": {"nodeName": elsewhere}}]}
                 start, namespace, kind, name, end = path.rsplit("/", 4)
                 assert (start, kind, end) == ("/apis/apps/v1/namespaces", "deployments", "scale"), path
                 name = f"{namespace}/{name}"
@@ -257,14 +260,16 @@ class Run(unittest.TestCase):
 
     def test_what_holds_the_speech_cards_steps_aside_for_a_measurement(self):
         cat = veille_voix.catalogue()
-        self.assertEqual({(t["noeud"], t["namespace"], t["deployment"]) for t in cat["veille"]["pause"]},
-                         {("stella", "voix", "stt"), ("vega", "voix", "voix")})   # Frigate and bge-m3 are on luna
+        self.assertEqual({(t.get("noeud"), t.get("si_pod"), t["namespace"], t["deployment"]) for t in cat["veille"]["pause"]},
+                         {("stella", None, "voix", "stt"), ("vega", None, "voix", "voix"),
+                          (None, "app=frigate", "frigate", "frigate"), (None, "app=bge-m3", "bge-m3", "bge-m3")})
         for t in cat["veille"]["pause"]:         # the Role that lets the watch scale it is in the same commit
             rbac = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", t["namespace"], "rbac-banc.yaml"), encoding="utf-8").read()
             self.assertIn(f'"{t["deployment"]}"', rbac.split("resourceNames:")[1].split("\n")[0])
-        down = [(f"{t['namespace']}/{t['deployment']}", 0) for t in cat["veille"]["pause"]]
+        everything = [(f"{t['namespace']}/{t['deployment']}", 0) for t in cat["veille"]["pause"]]
+        down = [d for d in everything if d[0].startswith("voix/")]   # Frigate and bge-m3 are on luna: left alone
         up = [(name, 1) for name, _ in down]
-        self.assertEqual({t["noeud"] for t in cat["veille"]["pause"]}, set(cat["veille"]["noeuds_permis"]))
+        self.assertEqual({t["noeud"] for t in cat["veille"]["pause"] if "noeud" in t}, set(cat["veille"]["noeuds_permis"]))
         ok = {"modele": cat["modeles"][0]["id"], "statut": "ok", "wer": 0.07, "delai_median_s": 0.1, "vram_pic_mio": 1024}
         calls = []
         _, files, _, _ = self.watch([dict(ok), dict(ok)], calls=calls)
@@ -274,6 +279,9 @@ class Run(unittest.TestCase):
         with self.assertRaises(OSError):
             self.watch([OSError("api")], calls=calls)
         self.assertEqual(calls, down + ["job"] + up)
+        calls = []                                   # back on a speech node: they hold its card, they go too
+        self.watch([dict(ok), dict(ok)], calls=calls, elsewhere="vega")
+        self.assertEqual(calls, everything + ["job", "job"] + [(name, 1) for name, _ in everything])
         calls = []                                   # stopped by someone else: left alone
         self.watch([dict(ok), dict(ok)], replicas=0, calls=calls)
         self.assertEqual(calls, ["job", "job"])

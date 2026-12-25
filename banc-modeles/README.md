@@ -322,7 +322,11 @@ for its measurements** (Ludo, 2026-12-25): `veille.pause` in
 zero (their Scale subresource only: `voix/rbac-banc.yaml`), waits for the pods
 to go, measures, and puts the replicas back in a `finally`. Meanwhile the
 house's relay falls back by itself (`voix/README.md`). Frigate and bge-m3 are
-on luna since 2026-12-25 and are never paused. The bench runs at night, twice,
+on luna since 2026-12-25: the watch looks where their pods run (`si_pod`) and
+pauses them **only when one is back on stella or vega**, where it would hold a
+card the bench needs (`rbac-banc.yaml` in `frigate/` and `bge-m3/`: list the
+pods, scale that one Deployment); the cameras then record nothing for the time
+of the run. The bench runs at night, twice,
 55 minutes at most each. The note `pause` in `voix-etat.json` is written before
 each scale-down: a watch that dies leaves it, and the next run puts the
 services back first. A service someone already stopped is left alone. A cleanup
