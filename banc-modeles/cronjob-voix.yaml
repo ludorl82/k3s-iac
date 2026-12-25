@@ -4,12 +4,14 @@
 #
 # Apart from banc-veille on purpose: bob and its chat are not involved, so
 # this one may run while the chat bench holds bob's cards. At night only
-# (Cronicle, 0:30 and 3:30): it pauses the house's speech-to-text.
+# (Cronicle, 0:30 and 3:30): it pauses the house's speech models.
 #
-# stella's card holds the house's speech-to-text (voix/stt) since 2026-12-24.
-# The watch scales it to zero for the time of its measurements and puts it
-# back (« pause » in stt-catalogue.json, Role banc-pause-stt in voix/): the
-# house's relay falls back by itself meanwhile. Stopped on 2026-12-24, started
+# The speech nodes' cards hold the house's speech models since 2026-12-24:
+# the transcription on stella (voix/stt), the voice on vega (voix/voix);
+# vega's also holds Frigate and bge-m3. The watch scales all four to zero for
+# the time of its measurements and puts them back (« pause » in
+# stt-catalogue.json, rbac-banc.yaml in voix/, frigate/ and bge-m3/): the
+# house's relay falls back by itself meanwhile, the cameras record nothing. Stopped on 2026-12-24, started
 # again on 2026-12-25 (Ludo) once that pause existed.
 #
 # suspend: true - scheduling owned by Cronicle (« Banc d'essai de la voix »):
