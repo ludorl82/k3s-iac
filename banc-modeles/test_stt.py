@@ -177,9 +177,11 @@ class Run(unittest.TestCase):
     """One run of the watch, with the cluster and the bucket played."""
     NOW = dt.datetime(2026, 12, 24, tzinfo=dt.timezone.utc)
 
-    def watch(self, answers, state=None, plan_only=False):
+    def watch(self, answers, state=None, plan_only=False, replicas=1, calls=None):
         files = {"voix-etat.json": state or {}, "voix-index.json": []}
         jobs, sent = [], []
+        service = {"spec": {"replicas": replicas}, "status": {"replicas": replicas}}
+        calls = [] if calls is None else calls
 
         class V:
             NOW, PLAN_ONLY = self.NOW, plan_only
@@ -191,8 +193,19 @@ class Run(unittest.TestCase):
             notify = staticmethod(lambda title, body: sent.append((title, body)))
 
             @staticmethod
+            def k8s(method, path, body=None):
+                assert path == "/apis/apps/v1/namespaces/voix/deployments/stt/scale", path
+                if method == "PUT":
+                    service["spec"]["replicas"] = service["status"]["replicas"] = body["spec"]["replicas"]
+                    calls.append(body["spec"]["replicas"])
+                return json.loads(json.dumps(service))
+
+            @staticmethod
             def run_job_raw(job, marker):
                 jobs.append(job)
+                calls.append("job")
+                if isinstance(answers[0], Exception):
+                    raise answers.pop(0)
                 return answers.pop(0)
         return veille_voix.run(V), files, jobs, sent
 
@@ -237,6 +250,31 @@ class Run(unittest.TestCase):
            "carte_mio": 6144, "statut": "ok", "clips": 400, "wer": 0.0696, "cer": 0.025, "exactes": 249,
            "delai_median_s": 0.075, "delai_p90_s": 0.092, "temps_reel": 77.0, "chargement_s": 12.8,
            "vram_pic_mio": 1286, "erreur": "x", "torch": "2.16", "occupe_avant_mio": 900, "du_nas": True}
+
+    def test_the_house_transcription_steps_aside_for_a_measurement(self):
+        cat = veille_voix.catalogue()
+        self.assertEqual(cat["veille"]["pause"]["noeud"], cat["veille"]["noeud"])
+        ok = {"modele": cat["modeles"][0]["id"], "statut": "ok", "wer": 0.07, "delai_median_s": 0.1, "vram_pic_mio": 1024}
+        calls = []
+        _, files, _, _ = self.watch([dict(ok), dict(ok)], calls=calls)
+        self.assertEqual(calls, [0, "job", "job", 1])
+        self.assertNotIn("pause", files["voix-etat.json"])
+        calls = []                                   # a Job that blows up: the service still comes back
+        with self.assertRaises(OSError):
+            self.watch([OSError("api")], calls=calls)
+        self.assertEqual(calls, [0, "job", 1])
+        calls = []                                   # stopped by someone else: left alone
+        self.watch([dict(ok), dict(ok)], replicas=0, calls=calls)
+        self.assertEqual(calls, ["job", "job"])
+
+    def test_a_run_that_died_paused_is_repaired_by_the_next(self):
+        cat = veille_voix.catalogue()
+        state = {"mesures": {veille_voix.key(m, cat["veille"]["jeu"]): {} for m in cat["modeles"]},
+                 "menage": self.NOW.isoformat(), "pause": {"replicas": 1, "date": "2026-12-24T00:00:00+00:00"}}
+        calls = []
+        _, files, jobs, _ = self.watch([], state=state, replicas=0, calls=calls)
+        self.assertEqual((calls, jobs), ([1], []))
+        self.assertNotIn("pause", files["voix-etat.json"])
 
     def test_the_public_row_is_an_allowlist(self):
         cat = veille_voix.catalogue()

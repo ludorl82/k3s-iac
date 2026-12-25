@@ -28,6 +28,7 @@ import hashlib
 import json
 import os
 import re
+import time
 import urllib.parse
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -91,6 +92,60 @@ def plan(cat, state, found):
     return wanted[:cat["veille"]["par_nuit"]]
 
 
+# --------------------------------------------------------------------------
+# The card: the service that holds it steps aside for a measurement
+# --------------------------------------------------------------------------
+
+PAUSE_WAIT_S = 180
+
+
+def scale(v, target, replicas=None):
+    """The replicas of the paused Deployment: read (and what is still running),
+    or set. Its Scale subresource only: the watch can do nothing else there."""
+    path = f"/apis/apps/v1/namespaces/{target['namespace']}/deployments/{target['deployment']}/scale"
+    current = v.k8s("GET", path)
+    if replicas is None:
+        return current["spec"].get("replicas", 0), current.get("status", {}).get("replicas", 0)
+    current["spec"]["replicas"] = replicas
+    v.k8s("PUT", path, current)
+
+
+def pause(v, watch, state):
+    """Frees the card before the measurements: the service of `pause` goes to
+    zero when it lives on the node measured. Written to the state first, so
+    that a watch that dies leaves a note the next run acts on. An error here
+    stops the run: measuring next to it would say « does not fit » wrongly."""
+    target = watch.get("pause")
+    if not target or target["noeud"] != watch["noeud"]:
+        return None
+    wanted, _ = scale(v, target)
+    if not wanted:
+        return None                      # already stopped by someone: not ours to restart
+    state["pause"] = {"replicas": wanted, "date": v.NOW.isoformat(timespec="seconds")}
+    v.s3_write("voix-etat.json", state)
+    scale(v, target, 0)
+    deadline = time.monotonic() + PAUSE_WAIT_S
+    while scale(v, target)[1]:
+        if time.monotonic() > deadline:
+            resume(v, watch, state)
+            raise RuntimeError(f"{target['deployment']} still running after {PAUSE_WAIT_S} s")
+        time.sleep(5)
+    v.log(f"speech: {target['namespace']}/{target['deployment']} paused for the measurements")
+    return target
+
+
+def resume(v, watch, state):
+    """Puts the paused service back, from the note in the state: after the
+    measurements, and at the start of a run when the one before died."""
+    note, target = state.get("pause"), watch.get("pause")
+    if not note or not target:
+        return
+    scale(v, target, note["replicas"])
+    del state["pause"]
+    v.s3_write("voix-etat.json", state)
+    v.log(f"speech: {target['namespace']}/{target['deployment']} back to {note['replicas']}")
+
+
 def archive():
     """Where the NAS copy lives: the chat bench's own archive (catalogue.json)."""
     with open(os.path.join(HERE, "catalogue.json")) as f:
@@ -150,6 +205,7 @@ def run(v):
     if v.PLAN_ONLY:
         return []
     nas = bool(archive()) and v.nas_answers()
+    resume(v, watch, state)              # a run that died while the service was paused
     if not todo:
         # Every run cleans the node's cache; on quiet weeks, a run for that alone.
         last = state.get("menage", "")
@@ -164,22 +220,26 @@ def run(v):
             v.log("speech: nothing new")
         return []
     index, results = v.s3_read("voix-index.json", []), []
-    for m in todo:
-        job = manifest(m, watch["jeu"], watch["noeud"], v.NOW, nas)
-        r = v.run_job_raw(job, "STT-RESULTAT ") or {"modele": m["id"], "depot": m["depot"], "jeu": watch["jeu"],
-                                                     "statut": "echec", "erreur": "aucun résultat dans le journal"}
-        r["date"], r["noeud"] = v.NOW.isoformat(timespec="seconds"), watch["noeud"]
-        v.log(f"speech: {line(r)}")
-        state.setdefault("mesures", {})[key(m, watch["jeu"])] = {"date": r["date"], "statut": r.get("statut"),
-                                                                "noeud": watch["noeud"]}
-        state["menage"] = r["date"]
-        if m.get("decouvert"):
-            r["decouvert"] = True
-            state.setdefault("decouverts", {})[m["depot"]] = r["date"]
-        index.append(r)
-        results.append(r)
-        v.s3_write("voix-index.json", index)
-        v.s3_write("voix-etat.json", state)
+    pause(v, watch, state)
+    try:
+        for m in todo:
+            job = manifest(m, watch["jeu"], watch["noeud"], v.NOW, nas)
+            r = v.run_job_raw(job, "STT-RESULTAT ") or {"modele": m["id"], "depot": m["depot"], "jeu": watch["jeu"],
+                                                         "statut": "echec", "erreur": "aucun résultat dans le journal"}
+            r["date"], r["noeud"] = v.NOW.isoformat(timespec="seconds"), watch["noeud"]
+            v.log(f"speech: {line(r)}")
+            state.setdefault("mesures", {})[key(m, watch["jeu"])] = {"date": r["date"], "statut": r.get("statut"),
+                                                                    "noeud": watch["noeud"]}
+            state["menage"] = r["date"]
+            if m.get("decouvert"):
+                r["decouvert"] = True
+                state.setdefault("decouverts", {})[m["depot"]] = r["date"]
+            index.append(r)
+            results.append(r)
+            v.s3_write("voix-index.json", index)
+            v.s3_write("voix-etat.json", state)
+    finally:
+        resume(v, watch, state)
     v.notify(f"Banc de transcription : {len(results)} modèle{'s' if len(results) > 1 else ''}",
              "\n".join(line(r) for r in results))
     return results

@@ -1,0 +1,30 @@
+# The speech bench's watch (banc-modeles, ServiceAccount banc-veille) scales
+# the house's transcription to zero while it measures on stella's card, then
+# puts it back (banc-modeles/veille_voix.py, « pause » in stt-catalogue.json).
+# The Scale subresource of that one Deployment, nothing else in this namespace.
+# Here and not in banc-modeles/: that overlay sets its own namespace on
+# everything it holds.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: banc-pause-stt
+  namespace: voix
+rules:
+  - apiGroups: ["apps"]
+    resources: ["deployments/scale"]
+    resourceNames: ["stt"]
+    verbs: ["get", "update"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: banc-pause-stt
+  namespace: voix
+subjects:
+  - kind: ServiceAccount
+    name: banc-veille
+    namespace: banc-modeles
+roleRef:
+  kind: Role
+  name: banc-pause-stt
+  apiGroup: rbac.authorization.k8s.io

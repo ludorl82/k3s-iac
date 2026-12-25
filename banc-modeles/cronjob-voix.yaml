@@ -2,13 +2,14 @@
 # nobody has measured yet (stt-catalogue.json, then what is new on Hugging
 # Face), one disposable Job per model. See README.md, « Speech-to-text ».
 #
-# Apart from banc-veille on purpose: nothing stops for a speech measurement
-# (stella's card is the benches' own), so this one may run by day
-# and while the chat bench holds bob's cards.
+# Apart from banc-veille on purpose: bob and its chat are not involved, so
+# this one may run by day and while the chat bench holds bob's cards.
 #
-# Stopped on 2026-12-24 (Ludo): the Cronicle event is disabled, nothing starts
-# this on its own. stella's card now holds the house's speech-to-text (voix/):
-# a run by hand would find it taken.
+# stella's card holds the house's speech-to-text (voix/stt) since 2026-12-24.
+# The watch scales it to zero for the time of its measurements and puts it
+# back (« pause » in stt-catalogue.json, Role banc-pause-stt in voix/): the
+# house's relay falls back by itself meanwhile. Stopped on 2026-12-24, started
+# again on 2026-12-25 (Ludo) once that pause existed.
 #
 # suspend: true - scheduling owned by Cronicle (« Banc d'essai de la voix »):
 # kubectl create job -n banc-modeles --from=cronjob/banc-voix.

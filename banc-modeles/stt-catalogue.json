@@ -23,6 +23,12 @@
     "noeud": "stella",
     "noeuds_permis": ["stella", "vega"],
     "cartes_publiees": ["RTX 3050"],
+    "pause": {
+      "_doc": "The service that holds the card of a node: scaled to zero while the watch measures there, then put back (veille_voix.py). The house's transcription has a relay that falls back by itself (voix/relais).",
+      "noeud": "stella",
+      "namespace": "voix",
+      "deployment": "stt"
+    },
     "jeu": "cv-qc-v1",
     "par_nuit": 2,
     "menage_jours": 7,
