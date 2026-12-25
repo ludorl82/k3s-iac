@@ -7,6 +7,8 @@
 # reste plus de place pour bge-m3 à côté. D'abord sur la 3050 de vega ; depuis
 # le 2026-12-25 (Ludo) sur celle de luna, qu'il partage avec Frigate seulement
 # (frigate/deployment.yaml) : bge-m3 y prend ~1,1 Go, Frigate ~0,4 Go, sur 6.
+# Luna de préférence, vega en relève quand luna est éteinte (Ludo,
+# 2026-12-25) ; frigate/return-to-luna.yaml le ramène ensuite.
 #
 # LES MÊMES OCTETS qu'avant : gpustack/bge-m3-GGUF bge-m3-FP16.gguf a le
 # sha256 du blob qu'Ollama servait sur bob (daec91ff…). Mesuré le 2026-12-10,
@@ -23,8 +25,8 @@
 #                       tunnel envoie ici (cloudflare-iac tunnels.tf)
 #
 # Le modèle (1,16 Go) est téléchargé une fois dans /var/lib/bge-m3 de luna
-# par l'initContainer, vérifié par sha256 ; une réinstallation de luna le
-# retélécharge.
+# par l'initContainer, vérifié par sha256 (vega a sa propre copie, pour la
+# relève) ; une réinstallation retélécharge.
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -42,8 +44,18 @@ spec:
       labels:
         app: bge-m3
     spec:
-      nodeSelector:
-        kubernetes.io/hostname: luna
+      affinity:
+        nodeAffinity:
+          requiredDuringSchedulingIgnoredDuringExecution:
+            nodeSelectorTerms:
+              - matchExpressions:
+                  - { key: gpu, operator: In, values: [nvidia] }
+                  - { key: kubernetes.io/hostname, operator: In, values: [luna, vega] }
+          preferredDuringSchedulingIgnoredDuringExecution:
+            - weight: 100
+              preference:
+                matchExpressions:
+                  - { key: kubernetes.io/hostname, operator: In, values: [luna] }
       # luna est « cordonnée » pendant qu'une arcade roule : un nouveau pod
       # doit quand même pouvoir s'y placer.
       tolerations:

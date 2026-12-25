@@ -1,0 +1,28 @@
+# frigate/return-to-luna.yaml may restart bge-m3, to bring it back to luna.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: return-to-luna
+  namespace: bge-m3
+rules:
+  - apiGroups: [""]
+    resources: ["pods"]
+    verbs: ["list"]
+  - apiGroups: ["apps"]
+    resources: ["deployments"]
+    resourceNames: ["bge-m3"]
+    verbs: ["get", "patch"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: return-to-luna
+  namespace: bge-m3
+subjects:
+  - kind: ServiceAccount
+    name: return-to-luna
+    namespace: frigate
+roleRef:
+  kind: Role
+  name: return-to-luna
+  apiGroup: rbac.authorization.k8s.io

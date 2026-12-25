@@ -1,0 +1,159 @@
+# Brings Frigate and bge-m3 back to luna after a relief on vega: Kubernetes
+# never moves a running pod to the node it prefers. Every 10 minutes, once
+# luna has been Ready for 10, a rollout restart of whichever runs elsewhere
+# (a few minutes without cameras or embeddings, once).
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: return-to-luna
+  namespace: frigate
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: return-to-luna
+rules:
+  - apiGroups: [""]
+    resources: ["nodes"]
+    resourceNames: ["luna"]
+    verbs: ["get"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: return-to-luna
+subjects:
+  - kind: ServiceAccount
+    name: return-to-luna
+    namespace: frigate
+roleRef:
+  kind: ClusterRole
+  name: return-to-luna
+  apiGroup: rbac.authorization.k8s.io
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: return-to-luna
+  namespace: frigate
+rules:
+  - apiGroups: [""]
+    resources: ["pods"]
+    verbs: ["list"]
+  - apiGroups: ["apps"]
+    resources: ["deployments"]
+    resourceNames: ["frigate"]
+    verbs: ["get", "patch"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: return-to-luna
+  namespace: frigate
+subjects:
+  - kind: ServiceAccount
+    name: return-to-luna
+    namespace: frigate
+roleRef:
+  kind: Role
+  name: return-to-luna
+  apiGroup: rbac.authorization.k8s.io
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: return-to-luna
+  namespace: frigate
+data:
+  return_to_luna.py: |
+    import datetime as dt, json, os, ssl, sys, urllib.parse, urllib.request
+
+    HOME_NODE = "luna"
+    # (namespace, deployment, label selector)
+    TARGETS = [("frigate", "frigate", "app=frigate"), ("bge-m3", "bge-m3", "app=bge-m3")]
+    STABLE_S = 600     # luna must have been Ready this long: no bouncing
+    COOLDOWN_S = 3600  # one restart an hour at most, if the pod lands elsewhere again
+    SA = "/var/run/secrets/kubernetes.io/serviceaccount"
+    ANNOTATION = "kubectl.kubernetes.io/restartedAt"
+
+
+    def api(method, path, body=None):
+        with open(f"{SA}/token") as f:
+            headers = {"Authorization": f"Bearer {f.read()}"}
+        if body is not None:
+            headers["Content-Type"] = "application/strategic-merge-patch+json"
+        req = urllib.request.Request("https://kubernetes.default.svc" + path, method=method, headers=headers,
+                                     data=None if body is None else json.dumps(body).encode())
+        ctx = ssl.create_default_context(cafile=f"{SA}/ca.crt")
+        with urllib.request.urlopen(req, context=ctx, timeout=20) as r:
+            return json.load(r)
+
+
+    def age(stamp, now):
+        return (now - dt.datetime.fromisoformat(stamp.replace("Z", "+00:00"))).total_seconds()
+
+
+    def home_is_back(node, now):
+        ready = next((c for c in node["status"]["conditions"] if c["type"] == "Ready"), None)
+        return bool(ready) and ready["status"] == "True" and age(ready["lastTransitionTime"], now) >= STABLE_S
+
+
+    def run(call, now):
+        """Restarts what runs away from HOME_NODE; returns what it restarted."""
+        if not home_is_back(call("GET", f"/api/v1/nodes/{HOME_NODE}"), now):
+            print(f"{HOME_NODE} is not ready, or not for long enough: nothing to do")
+            return []
+        moved = []
+        for namespace, name, selector in TARGETS:
+            pods = call("GET", f"/api/v1/namespaces/{namespace}/pods?labelSelector={urllib.parse.quote(selector)}")["items"]
+            away = [p["spec"]["nodeName"] for p in pods
+                    if not p["metadata"].get("deletionTimestamp")
+                    and p["spec"].get("nodeName") not in (None, HOME_NODE)]
+            if not away:
+                continue
+            path = f"/apis/apps/v1/namespaces/{namespace}/deployments/{name}"
+            template = call("GET", path)["spec"]["template"]
+            last = (template["metadata"].get("annotations") or {}).get(ANNOTATION)
+            if last and age(last, now) < COOLDOWN_S:
+                print(f"{name} is on {away[0]}, restarted less than an hour ago: left there")
+                continue
+            # A rollout restart, not a pod deletion: Recreate keeps it to one pod,
+            # and Frigate takes its last database copy before the new one restores.
+            call("PATCH", path, {"spec": {"template": {"metadata": {"annotations": {
+                ANNOTATION: now.isoformat(timespec="seconds")}}}}})
+            print(f"{name} was on {away[0]}: restarted, to come back to {HOME_NODE}")
+            moved.append(name)
+        return moved
+
+
+    if __name__ == "__main__":
+        run(api, dt.datetime.now(dt.timezone.utc))
+---
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: return-to-luna
+  namespace: frigate
+spec:
+  schedule: "*/10 * * * *"
+  concurrencyPolicy: Forbid
+  successfulJobsHistoryLimit: 1
+  failedJobsHistoryLimit: 1
+  jobTemplate:
+    spec:
+      backoffLimit: 0
+      activeDeadlineSeconds: 120
+      template:
+        spec:
+          restartPolicy: Never
+          serviceAccountName: return-to-luna
+          containers:
+            - name: return
+              image: python:3.15-alpine
+              command: ["python3", "-u", "/scripts/return_to_luna.py"]
+              volumeMounts:
+                - { name: scripts, mountPath: /scripts }
+          volumes:
+            - name: scripts
+              configMap:
+                name: return-to-luna
