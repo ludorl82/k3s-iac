@@ -2,21 +2,22 @@
 # nobody has measured yet (stt-catalogue.json, then what is new on Hugging
 # Face), one disposable Job per model. See README.md, « Speech-to-text ».
 #
-# Apart from banc-veille on purpose: nothing stops for a speech measurement
-# (stella's card is the benches' own), so this one may run by day
-# and while the chat bench holds bob's cards.
+# Apart from banc-veille on purpose: bob and its chat are not involved, so
+# this one may run by day and while the chat bench holds bob's cards.
 #
-# Stopped on 2026-12-24 (Ludo): the Cronicle event is disabled, nothing starts
-# this on its own. stella's card now holds the house's speech-to-text (voix/):
-# a run by hand would find it taken.
+# stella's card holds the house's speech-to-text (voix/stt) since 2026-12-24.
+# The watch scales it to zero for the time of its measurements and puts it
+# back (« pause » in stt-catalogue.json, Role banc-pause-stt in voix/): the
+# house's relay falls back by itself meanwhile. Stopped on 2026-12-24, started
+# again on 2026-12-25 (Ludo) once that pause existed.
 #
 # suspend: true - scheduling owned by Cronicle (« Banc d'essai de la voix »):
 # kubectl create job -n banc-modeles --from=cronjob/banc-voix.
 # Nothing new = exits in a few seconds.
 #
 # Secrets (see cronjob.yaml): banc-modeles-s3 for the state and the results,
-# banc-ntfy (optional) for the line on Ludo's phone. Nothing else: no SSH
-# key, no Kuma login, no R2 token.
+# banc-ntfy (optional) for the line on Ludo's phone, banc-modeles-r2 for the
+# public file. Nothing else: no SSH key, no Kuma login.
 apiVersion: batch/v1
 kind: CronJob
 metadata:
@@ -54,6 +55,21 @@ spec:
                   value: http://ntfy.ntfy.svc.cluster.local/banc
                 - name: BANC_NTFY_TOKEN
                   valueFrom: { secretKeyRef: { name: banc-ntfy, key: token, optional: true } }
+                # The public file labodeludo.dev/banc/voix/ reads: same R2
+                # bucket and same Secret as the chat bench's (cronjob.yaml),
+                # another key. Read back through the public URL after each
+                # upload, so the Worker labodeludo-live must serve the path
+                # (cloudflare-iac) before a run.
+                - name: BANC_VOIX_PUBLIC_R2
+                  value: s3://labodeludo-live/banc/voix.json
+                - name: BANC_VOIX_PUBLIC_URL
+                  value: https://labodeludo.dev/banc/voix.json
+                - name: R2_ACCESS_KEY_ID
+                  valueFrom: { secretKeyRef: { name: banc-modeles-r2, key: R2_ACCESS_KEY_ID } }
+                - name: R2_SECRET_ACCESS_KEY
+                  valueFrom: { secretKeyRef: { name: banc-modeles-r2, key: R2_SECRET_ACCESS_KEY } }
+                - name: R2_ENDPOINT
+                  valueFrom: { secretKeyRef: { name: banc-modeles-r2, key: R2_ENDPOINT } }
                 - name: AWS_ACCESS_KEY_ID
                   valueFrom: { secretKeyRef: { name: banc-modeles-s3, key: AWS_ACCESS_KEY_ID } }
                 - name: AWS_SECRET_ACCESS_KEY

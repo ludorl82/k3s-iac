@@ -15,14 +15,20 @@ the node's cache cleans itself (voix_cache.py).
 State in the bench's bucket: voix-etat.json (what was tried) and
 voix-index.json (every result).
 
+The public file (BANC_VOIX_PUBLIC_R2, read by labodeludo.dev/banc/voix/) is
+rebuilt from voix-index.json at the end of every run: an allowlist of fields,
+and only the rows of the cards in `cartes_publiees`.
+
 `python3 veille_voix.py` is a run of the watch; `--plan` tells what it would
-measure, without writing or starting anything.
+measure, without writing or starting anything; `--publier` only rebuilds the
+public file.
 """
 import datetime as dt
 import hashlib
 import json
 import os
 import re
+import time
 import urllib.parse
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -86,6 +92,60 @@ def plan(cat, state, found):
     return wanted[:cat["veille"]["par_nuit"]]
 
 
+# --------------------------------------------------------------------------
+# The card: the service that holds it steps aside for a measurement
+# --------------------------------------------------------------------------
+
+PAUSE_WAIT_S = 180
+
+
+def scale(v, target, replicas=None):
+    """The replicas of the paused Deployment: read (and what is still running),
+    or set. Its Scale subresource only: the watch can do nothing else there."""
+    path = f"/apis/apps/v1/namespaces/{target['namespace']}/deployments/{target['deployment']}/scale"
+    current = v.k8s("GET", path)
+    if replicas is None:
+        return current["spec"].get("replicas", 0), current.get("status", {}).get("replicas", 0)
+    current["spec"]["replicas"] = replicas
+    v.k8s("PUT", path, current)
+
+
+def pause(v, watch, state):
+    """Frees the card before the measurements: the service of `pause` goes to
+    zero when it lives on the node measured. Written to the state first, so
+    that a watch that dies leaves a note the next run acts on. An error here
+    stops the run: measuring next to it would say « does not fit » wrongly."""
+    target = watch.get("pause")
+    if not target or target["noeud"] != watch["noeud"]:
+        return None
+    wanted, _ = scale(v, target)
+    if not wanted:
+        return None                      # already stopped by someone: not ours to restart
+    state["pause"] = {"replicas": wanted, "date": v.NOW.isoformat(timespec="seconds")}
+    v.s3_write("voix-etat.json", state)
+    scale(v, target, 0)
+    deadline = time.monotonic() + PAUSE_WAIT_S
+    while scale(v, target)[1]:
+        if time.monotonic() > deadline:
+            resume(v, watch, state)
+            raise RuntimeError(f"{target['deployment']} still running after {PAUSE_WAIT_S} s")
+        time.sleep(5)
+    v.log(f"speech: {target['namespace']}/{target['deployment']} paused for the measurements")
+    return target
+
+
+def resume(v, watch, state):
+    """Puts the paused service back, from the note in the state: after the
+    measurements, and at the start of a run when the one before died."""
+    note, target = state.get("pause"), watch.get("pause")
+    if not note or not target:
+        return
+    scale(v, target, note["replicas"])
+    del state["pause"]
+    v.s3_write("voix-etat.json", state)
+    v.log(f"speech: {target['namespace']}/{target['deployment']} back to {note['replicas']}")
+
+
 def archive():
     """Where the NAS copy lives: the chat bench's own archive (catalogue.json)."""
     with open(os.path.join(HERE, "catalogue.json")) as f:
@@ -145,6 +205,7 @@ def run(v):
     if v.PLAN_ONLY:
         return []
     nas = bool(archive()) and v.nas_answers()
+    resume(v, watch, state)              # a run that died while the service was paused
     if not todo:
         # Every run cleans the node's cache; on quiet weeks, a run for that alone.
         last = state.get("menage", "")
@@ -159,25 +220,105 @@ def run(v):
             v.log("speech: nothing new")
         return []
     index, results = v.s3_read("voix-index.json", []), []
-    for m in todo:
-        job = manifest(m, watch["jeu"], watch["noeud"], v.NOW, nas)
-        r = v.run_job_raw(job, "STT-RESULTAT ") or {"modele": m["id"], "depot": m["depot"], "jeu": watch["jeu"],
-                                                     "statut": "echec", "erreur": "aucun résultat dans le journal"}
-        r["date"], r["noeud"] = v.NOW.isoformat(timespec="seconds"), watch["noeud"]
-        v.log(f"speech: {line(r)}")
-        state.setdefault("mesures", {})[key(m, watch["jeu"])] = {"date": r["date"], "statut": r.get("statut"),
-                                                                "noeud": watch["noeud"]}
-        state["menage"] = r["date"]
-        if m.get("decouvert"):
-            r["decouvert"] = True
-            state.setdefault("decouverts", {})[m["depot"]] = r["date"]
-        index.append(r)
-        results.append(r)
-        v.s3_write("voix-index.json", index)
-        v.s3_write("voix-etat.json", state)
+    pause(v, watch, state)
+    try:
+        for m in todo:
+            job = manifest(m, watch["jeu"], watch["noeud"], v.NOW, nas)
+            r = v.run_job_raw(job, "STT-RESULTAT ") or {"modele": m["id"], "depot": m["depot"], "jeu": watch["jeu"],
+                                                         "statut": "echec", "erreur": "aucun résultat dans le journal"}
+            r["date"], r["noeud"] = v.NOW.isoformat(timespec="seconds"), watch["noeud"]
+            v.log(f"speech: {line(r)}")
+            state.setdefault("mesures", {})[key(m, watch["jeu"])] = {"date": r["date"], "statut": r.get("statut"),
+                                                                    "noeud": watch["noeud"]}
+            state["menage"] = r["date"]
+            if m.get("decouvert"):
+                r["decouvert"] = True
+                state.setdefault("decouverts", {})[m["depot"]] = r["date"]
+            index.append(r)
+            results.append(r)
+            v.s3_write("voix-index.json", index)
+            v.s3_write("voix-etat.json", state)
+    finally:
+        resume(v, watch, state)
     v.notify(f"Banc de transcription : {len(results)} modèle{'s' if len(results) > 1 else ''}",
              "\n".join(line(r) for r in results))
     return results
+
+
+# --------------------------------------------------------------------------
+# The public file: what labodeludo.dev/banc/voix/ reads
+# --------------------------------------------------------------------------
+
+NAME_OK = re.compile(r"^[a-z0-9][a-z0-9._-]{0,80}$")
+REPO_OK = re.compile(r"^[A-Za-z0-9][\w.-]{0,60}/[A-Za-z0-9][\w.-]{0,90}$")
+# « echec » stays out: a model that did not load says nothing about the model.
+PUBLIC_STATUSES = {"ok", "ne_rentre_pas", "non_supporte"}
+PUBLIC_NUMBERS = ("clips", "wer", "cer", "exactes", "delai_median_s", "delai_p90_s", "temps_reel",
+                  "chargement_s", "vram_pic_mio")
+
+
+def card_label(name):
+    """nvidia-smi's name, the way the site writes a card."""
+    return re.sub(r"^NVIDIA (GeForce )?| GPU$", "", str(name or "")).strip()
+
+
+def public_row(r, cat):
+    """One voix-index.json row → one public row, or None. Allowlist of fields,
+    every value checked: no error text, no node name, no transcript. Only the
+    nodes and the cards the speech bench is allowed (noeuds_permis,
+    cartes_publiees); a row without its card is not published. A row without
+    its node is from before the node was written down (2026-12-24): vega."""
+    watch = cat["veille"]
+    model, card = str(r.get("modele", "")).removeprefix("hf-"), card_label(r.get("carte"))
+    total = r.get("carte_mio")
+    if (not NAME_OK.match(model) or not REPO_OK.match(str(r.get("depot", "")))
+            or r.get("statut") not in PUBLIC_STATUSES or r.get("jeu") not in cat["jeux"]
+            or (r.get("noeud") or "vega") not in watch["noeuds_permis"] or card not in watch["cartes_publiees"]
+            or not isinstance(total, int) or isinstance(total, bool) or not 1024 <= total < 1e6
+            or not re.match(r"^\d{4}-\d{2}-\d{2}", str(r.get("date", "")))):
+        return None
+    out = {"date": r["date"][:10], "modele": model, "depot": r["depot"], "jeu": r["jeu"],
+           "carte": card, "carte_go": round(total / 1024), "statut": r["statut"]}
+    if r["statut"] == "ok":
+        for k in PUBLIC_NUMBERS:
+            v = r.get(k)
+            if isinstance(v, (int, float)) and not isinstance(v, bool) and 0 <= v < 1e7:
+                out[k] = v
+        if not {"clips", "wer", "delai_median_s"} <= set(out):
+            return None
+    return out
+
+
+def public_file(index, cat, generated):
+    """The latest row of each model, set and card."""
+    latest = {}
+    for r in sorted((x for x in (public_row(r, cat) for r in index) if x), key=lambda x: x["date"]):
+        latest[(r["modele"], r["jeu"], r["carte"], r["carte_go"])] = r
+    return {"schema": 1, "genere": generated, "jeux": sorted({r["jeu"] for r in latest.values()}),
+            "mesures": sorted(latest.values(), key=lambda x: (x["modele"], x["carte_go"]))}
+
+
+def publish(v, index, cat):
+    """Writes the public file to R2, then reads it back like a visitor.
+    Returns False if either fails (red in Cronicle). Without
+    BANC_VOIX_PUBLIC_R2, does nothing and returns True."""
+    target, url = os.environ.get("BANC_VOIX_PUBLIC_R2"), os.environ.get("BANC_VOIX_PUBLIC_URL")
+    if not target or v.PLAN_ONLY:
+        return True
+    generated = dt.datetime.now(dt.timezone.utc).isoformat(timespec="seconds")
+    public = public_file(index, cat, generated)
+    if not v.upload_r2(json.dumps(public, ensure_ascii=False), target):
+        return False
+    if url:
+        try:
+            served = v.get_json(f"{url}?v={int(dt.datetime.now().timestamp())}").get("genere")
+        except (OSError, ValueError) as e:
+            served = f"unreadable ({e})"
+        if served != generated:
+            v.log(f"speech, public file: sent {generated}, the site serves {served}")
+            return False
+    v.log(f"speech, public file: {len(public['mesures'])} rows out of {len(index)}, {generated}")
+    return True
 
 
 def failed(results):
@@ -192,10 +333,14 @@ if __name__ == "__main__":
     import sys
     if not [a for a in sys.argv[1:] if not a.startswith("--")]:
         import veille
-        bad = failed(run(veille))
+        # --publier: only rebuilds the public file from voix-index.json.
+        bad = [] if veille.PUBLISH_ONLY else failed(run(veille))
         if bad:
             veille.log(f"speech: no measurement for {', '.join(bad)}")
-        sys.exit(1 if bad else 0)
+        published = publish(veille, veille.s3_read("voix-index.json", []), catalogue())
+        if not published:
+            veille.log("speech: public file NOT published")
+        sys.exit(1 if bad or not published else 0)
     script, model_id, *rest = sys.argv[1:]
     with open(os.path.join(HERE, f"{script}-catalogue.json")) as f:
         models = {m["id"]: m for m in json.load(f)["modeles"]}

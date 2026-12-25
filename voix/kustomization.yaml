@@ -12,6 +12,7 @@ resources:
   - stt-deployment.yaml
   - networkpolicy.yaml
   - relais.yaml
+  - rbac-banc.yaml
 
 configMapGenerator:
   - name: voix-scripts

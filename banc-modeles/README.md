@@ -313,10 +313,18 @@ generates no text and llama-server answers 501 to the chat (2026-12-24).
 
 ## Speech-to-text (stt.py)
 
-**Stopped on 2026-12-24** (Ludo): the Cronicle event is disabled, nothing is
-measured on a schedule. The scripts and the results stay, to measure by hand.
-stella's card now holds the house's own speech-to-text (`voix/`,
-« Transcription »): a measurement there needs that service scaled to zero first.
+Stopped on 2026-12-24, started again on 2026-12-25 (Ludo). stella's card
+holds the house's own speech-to-text (`voix/`, « Transcription »), so the
+watch **pauses it for its measurements**: `veille.pause` in
+`stt-catalogue.json` names the Deployment, `veille_voix.py` scales it to zero
+(its Scale subresource only, Role `banc-pause-stt` in `voix/`), waits for the
+pod to go, measures, and puts the replicas back in a `finally`. The house's
+relay falls back by itself meanwhile (`voix/README.md`). The note
+`pause` in `voix-etat.json` is written before the scale-down: a watch that
+dies leaves it, and the next run puts the service back first. A service
+someone already stopped is left alone. A cleanup run takes no card and pauses
+nothing. A measurement **by hand** still needs the service scaled to zero
+first: `kubectl -n voix scale deploy/stt --replicas=0`.
 
 A second bench, apart from the chat models: **which open engine hears Québec
 French, and what does it cost on one card?** `banc.py` only speaks
@@ -367,8 +375,16 @@ clips one at a time, the way a voice assistant does.
   words on both sides, no punctuation), exact sentences, keys found, time per
   clip (median, 90th percentile), times real time, loading time, video memory.
 - Result: one `STT-RESULTAT {json}` line in the Job's log, and every
-  transcript in `/var/lib/banc-voix/resultats` on the node. Nothing is
-  published on the site.
+  transcript in `/var/lib/banc-voix/resultats` on the node.
+- Public file: `banc/voix.json` in the R2 bucket `labodeludo-live`, read by
+  https://labodeludo.dev/banc/voix/. Rebuilt from `voix-index.json` at the end
+  of every run of the watch (`python3 veille_voix.py --publier` does only
+  that), read back through its public address: a failed upload is red in
+  Cronicle. Allowlist of fields (model, repo, set, card, status, numbers), the
+  latest row of each model and card; no error text, no node name, no
+  transcript. Only the rows measured on a card of `veille.cartes_publiees`
+  (RTX 3050, Ludo 2026-12-25) on a node of `noeuds_permis`: the rest stays in
+  the bucket.
 
 A model fine-tuned on Common Voice (the Québec Whisper) may have seen some of
 `cv-qc-v1`: its score there is an upper bound. The household set settles it.
