@@ -220,6 +220,18 @@ class Run(unittest.TestCase):
         results, files, jobs, sent = self.watch([], state=state)
         self.assertEqual((results, jobs, sent), ([], [], []))
 
+    def test_the_speech_bench_only_runs_on_its_own_nodes(self):
+        cat = veille_voix.catalogue()["veille"]
+        self.assertEqual(cat["noeuds_permis"], ["stella", "vega"])
+        self.assertIn(cat["noeud"], cat["noeuds_permis"])
+        m = {"id": "x", "revision": ""}
+        for node in cat["noeuds_permis"]:
+            for script in ("stt", "tts"):
+                job = veille_voix.manifest(m, "cv-qc-v1", node, self.NOW, script=script)
+                self.assertEqual(job["spec"]["template"]["spec"]["nodeSelector"], {"kubernetes.io/hostname": node})
+        with self.assertRaises(ValueError):
+            veille_voix.manifest(m, "cv-qc-v1", "bob", self.NOW)
+
     def test_what_did_not_fit_is_asked_again_on_another_card(self):
         cat = veille_voix.catalogue()
         node, m = cat["veille"]["noeud"], cat["modeles"][0]

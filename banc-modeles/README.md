@@ -320,7 +320,10 @@ clips one at a time, the way a voice assistant does.
 - `stt-catalogue.json`: the models (pinned revisions), the image, the
   libraries, the sets of clips.
 - `voix-job.json`: one measurement = one Job, on stella's RTX 3060 Laptop (vega's RTX 3050 until 2026-12-24), next to
-  bge-m3. Nothing stops for it: bob and its chat are not involved. By hand:
+  bge-m3. The speech models (transcription and synthesis) are only measured
+  on stella and vega (Ludo, 2026-12-25): `veille.noeuds_permis` in
+  `stt-catalogue.json`, and `veille_voix.py` refuses to write a Job for
+  another node. Nothing stops for it: bob and its chat are not involved. By hand:
 
       sed -e 's/@SCRIPT@/stt/' -e 's/@MODELE@/whisper-large-v3-turbo/' \
           -e 's/@JEU@/cv-qc-v1/' -e 's/@NOEUD@/stella/' -e 's/@CARTES@/all/' \

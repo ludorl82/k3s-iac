@@ -94,7 +94,11 @@ def archive():
 
 def manifest(model, set_name, node, now, nas=False, script="stt", mode=""):
     """The Job of one run. `nas`: mount the archive; only when the NAS
-    answers, a pod whose NFS server is down never starts."""
+    answers, a pod whose NFS server is down never starts.
+    Refuses a node the speech bench may not use (noeuds_permis)."""
+    allowed = catalogue()["veille"]["noeuds_permis"]
+    if node not in allowed:
+        raise ValueError(f"speech bench: node {node!r} is not allowed, only {', '.join(allowed)}")
     with open(os.path.join(HERE, "voix-job.json")) as f:
         text = f.read()
     digest = hashlib.sha1(f"{script}|{mode}|{key(model, set_name)}|{now.isoformat()}".encode()).hexdigest()[:8]

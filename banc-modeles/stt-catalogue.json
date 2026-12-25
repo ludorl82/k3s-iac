@@ -19,8 +19,9 @@
     "archive_max_go": 150
   },
   "veille": {
-    "_doc": "What the night watch (veille_voix.py) does on its own: on which node, how many measurements a night, and what it looks for on Hugging Face.",
+    "_doc": "What the night watch (veille_voix.py) does on its own: on which node (one of noeuds_permis: the speech models, transcription and synthesis, are only measured on these nodes, Ludo 2026-12-25), how many measurements a night, and what it looks for on Hugging Face.",
     "noeud": "stella",
+    "noeuds_permis": ["stella", "vega"],
     "jeu": "cv-qc-v1",
     "par_nuit": 2,
     "menage_jours": 7,
