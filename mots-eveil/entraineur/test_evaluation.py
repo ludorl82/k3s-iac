@@ -3,6 +3,9 @@
 ESPHome sums the last N RAW outputs. pymicro-wakeword already averages over the
 manifest's window, so reading it as is smooths twice and hides short spikes:
 false detections were under-counted until 2026-12-23.
+
+A short clip was also measured with nothing after it, although the model
+answers just after the end of the word: fixed on 2026-12-24.
 """
 
 import importlib.util
@@ -79,6 +82,33 @@ class RawOutputs(unittest.TestCase):
         t, outputs = self.listen(5)
         counts = t.count_per_level(t.window_sums(outputs, 5), 5)
         self.assertEqual(int(counts[-1]), 1)  # even at the strictest level, 254
+
+
+def late_pymicro(clip_frames):
+    """A model that answers like the real ones: five loud outputs starting
+    90 ms AFTER the end of the clip. It only gives them if the audio is long enough."""
+    fake = fake_pymicro([])
+
+    class Features:
+        def process_streaming(self, pcm):
+            n = len(pcm) // 2 // 480  # one output per 30 ms
+            return iter([255 if clip_frames + 3 <= k < clip_frames + 8 else 0 for k in range(n)])
+
+    fake.MicroWakeWordFeatures = Features
+    return fake
+
+
+class SilenceAfterTheClip(unittest.TestCase):
+    def test_a_word_heard_just_after_the_end_of_the_clip_counts(self):
+        t = load_trainer()
+        clip = np.zeros(20 * 480)  # 0.6 s
+        with tempfile.TemporaryDirectory() as d, mock.patch.dict(sys.modules, {"pymicro_wakeword": late_pymicro(20)}), \
+                mock.patch.object(t, "read_audio", lambda p: clip):
+            j = Path(d) / "m.json"
+            j.write_text(json.dumps({"micro": {"sliding_window_size": 5}}))
+            m = t.measure(j, {"positifs": {"speaker": ["a.wav"]}, "proches": ["b.wav"], "long": {}}, (5,))
+        self.assertEqual(m["positifs"]["speaker"]["5"], [255 * 5])
+        self.assertEqual(m["proches"]["5"], [255 * 5])  # a near phrase is judged the same way
 
 
 if __name__ == "__main__":

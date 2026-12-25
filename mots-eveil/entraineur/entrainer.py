@@ -62,6 +62,11 @@ GOOGLE_KEY = os.environ.get("EVEIL_GOOGLE_CLE", "").strip()
 KUMA_PUSH = os.environ.get("EVEIL_KUMA_PUSH", "").strip()
 RATE = 16000
 REFRACTORY_S = 1.0  # after a detection, the device goes quiet (refractory)
+# A clip ends ~0.15 s after the word, but the model answers 0.1 to 0.3 s after
+# the end of the word and needs N outputs in a row: measured with nothing after
+# it, a word that was heard counted as missed (2026-12-24). On the device the
+# microphone keeps going: this silence is added after each short clip.
+SILENCE_AFTER_S = 1.0
 
 HF = "https://huggingface.co/datasets"
 SOURCES = {
@@ -721,6 +726,11 @@ class Listener:
         return np.clip(np.rint(np.asarray(raw, dtype=np.float64) / scale) + zero, 0, 255).astype(np.int32)
 
 
+def with_silence(audio):
+    """The clip, followed by the silence that leaves the model time to answer."""
+    return np.concatenate([audio, np.zeros(int(SILENCE_AFTER_S * RATE), dtype=audio.dtype)])
+
+
 def window_sums(outputs, window):
     if len(outputs) < window:
         return np.zeros(1, dtype=np.int64)
@@ -755,11 +765,11 @@ def measure(model_json, eval_set, windows=WINDOWS):
     for group, paths in eval_set["positifs"].items():
         out["positifs"][group] = {n: [] for n in f_}
         for p in paths:
-            o = e.output_bytes(read_audio(p))
+            o = e.output_bytes(with_silence(read_audio(p)))
             for n in windows:
                 out["positifs"][group][str(n)].append(int(window_sums(o, n).max()))
     for p in eval_set["proches"]:
-        o = e.output_bytes(read_audio(p))
+        o = e.output_bytes(with_silence(read_audio(p)))
         for n in windows:
             out["proches"][str(n)].append(int(window_sums(o, n).max()))
     for group, paths in eval_set["long"].items():
