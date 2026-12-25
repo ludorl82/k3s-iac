@@ -181,7 +181,7 @@ class Run(unittest.TestCase):
         files = {"voix-etat.json": state or {}, "voix-index.json": []}
         jobs, sent = [], []
         services = {name: {"spec": {"replicas": replicas}, "status": {"replicas": replicas}}
-                    for name in ("voix/stt", "voix/voix", "frigate/frigate", "bge-m3/bge-m3")}
+                    for name in ("voix/stt", "voix/voix")}
         calls = [] if calls is None else calls
 
         class V:
@@ -258,8 +258,7 @@ class Run(unittest.TestCase):
     def test_what_holds_the_speech_cards_steps_aside_for_a_measurement(self):
         cat = veille_voix.catalogue()
         self.assertEqual({(t["noeud"], t["namespace"], t["deployment"]) for t in cat["veille"]["pause"]},
-                         {("stella", "voix", "stt"), ("vega", "voix", "voix"),
-                          ("vega", "frigate", "frigate"), ("vega", "bge-m3", "bge-m3")})
+                         {("stella", "voix", "stt"), ("vega", "voix", "voix")})   # Frigate and bge-m3 are on luna
         for t in cat["veille"]["pause"]:         # the Role that lets the watch scale it is in the same commit
             rbac = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", t["namespace"], "rbac-banc.yaml"), encoding="utf-8").read()
             self.assertIn(f'"{t["deployment"]}"', rbac.split("resourceNames:")[1].split("\n")[0])

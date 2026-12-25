@@ -23,12 +23,10 @@
     "noeud": "stella",
     "noeuds_permis": ["stella", "vega"],
     "cartes_publiees": ["RTX 3050"],
-    "pause_doc": "Everything that holds the cards of the speech nodes: the house's speech models (Home Assistant's ears and voice), the cameras (Frigate) and the embeddings (bge-m3). All scaled to zero while the watch measures, then put back (veille_voix.py), so that the bench has both cards to itself, whole (Ludo, 2026-12-25). The house's relay falls back by itself meanwhile (voix/relais); the cameras record nothing and the site's chat has no semantic search for that time.",
+    "pause_doc": "Everything that holds the cards of the speech nodes: the house's speech models (Home Assistant's ears and voice). Scaled to zero while the watch measures, then put back (veille_voix.py), so that the bench has both cards to itself, whole (Ludo, 2026-12-25). The house's relay falls back by itself meanwhile (voix/relais); Frigate and bge-m3 are on luna since 2026-12-25 and are never paused.",
     "pause": [
       {"noeud": "stella", "namespace": "voix", "deployment": "stt"},
-      {"noeud": "vega", "namespace": "voix", "deployment": "voix"},
-      {"noeud": "vega", "namespace": "frigate", "deployment": "frigate"},
-      {"noeud": "vega", "namespace": "bge-m3", "deployment": "bge-m3"}
+      {"noeud": "vega", "namespace": "voix", "deployment": "voix"}
     ],
     "jeu": "cv-qc-v1",
     "par_nuit": 2,

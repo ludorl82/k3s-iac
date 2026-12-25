@@ -315,21 +315,19 @@ generates no text and llama-server answers 501 to the chat (2026-12-24).
 ## Speech-to-text (stt.py)
 
 Stopped on 2026-12-24, started again on 2026-12-25 (Ludo). The cards of the
-two speech nodes are held by the house: its speech models (`voix/`, the
-transcription on stella, the voice on vega), and on vega also the cameras
-(Frigate) and the embeddings (bge-m3). The watch **takes both cards whole for
-its measurements** (Ludo, 2026-12-25): `veille.pause` in `stt-catalogue.json`
-lists the four Deployments, `veille_voix.py` scales them to zero (their Scale
-subresource only: `rbac-banc.yaml` in `voix/`, `frigate/` and `bge-m3/`),
-waits for the pods to go, measures, and puts the replicas back in a
-`finally`. Meanwhile the house's relay falls back by itself
-(`voix/README.md`), **the cameras record nothing** (their Kuma heartbeat
-stops), and the site's chat has no semantic search. That is why the bench
-runs at night, twice, 55 minutes at most each. The note `pause` in
-`voix-etat.json` is written before each scale-down: a watch that dies leaves
-it, and the next run puts the services back first. A service someone already
-stopped is left alone. A cleanup run takes no card and pauses nothing. A
-measurement **by hand** still needs the service scaled to
+two speech nodes are held by the house's speech models (`voix/`, the
+transcription on stella, the voice on vega). The watch **takes both cards whole
+for its measurements** (Ludo, 2026-12-25): `veille.pause` in
+`stt-catalogue.json` lists the two Deployments, `veille_voix.py` scales them to
+zero (their Scale subresource only: `voix/rbac-banc.yaml`), waits for the pods
+to go, measures, and puts the replicas back in a `finally`. Meanwhile the
+house's relay falls back by itself (`voix/README.md`). Frigate and bge-m3 are
+on luna since 2026-12-25 and are never paused. The bench runs at night, twice,
+55 minutes at most each. The note `pause` in `voix-etat.json` is written before
+each scale-down: a watch that dies leaves it, and the next run puts the
+services back first. A service someone already stopped is left alone. A cleanup
+run takes no card and pauses nothing. A measurement **by hand** still needs the
+service scaled to
 zero first: `kubectl -n voix scale deploy/stt --replicas=0`.
 
 A second bench, apart from the chat models: **which open engine hears Québec
@@ -339,8 +337,8 @@ clips one at a time, the way a voice assistant does.
 
 - `stt-catalogue.json`: the models (pinned revisions), the image, the
   libraries, the sets of clips.
-- `voix-job.json`: one measurement = one Job, on stella's RTX 3060 Laptop (vega's RTX 3050 until 2026-12-24), next to
-  bge-m3. The speech models (transcription and synthesis) are only measured
+- `voix-job.json`: one measurement = one Job, on stella's RTX 3060 Laptop (vega's RTX 3050 until 2026-12-24).
+  The speech models (transcription and synthesis) are only measured
   on stella and vega (Ludo, 2026-12-25): `veille.noeuds_permis` in
   `stt-catalogue.json`, and `veille_voix.py` refuses to write a Job for
   another node. Nothing stops for it: bob and its chat are not involved. By hand:

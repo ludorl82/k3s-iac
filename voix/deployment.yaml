@@ -1,7 +1,7 @@
 # voix: Bob's voice for Home Assistant, made in the house (Ludo chose
 # Qwen3-TTS by ear, 2026-12-23). See README.md.
 #
-# On vega since 2026-12-24, alone on its RTX 3050 (6 GB) since 2026-12-25, when
+# On vega since 2026-12-24, alone on its RTX 3050 (8 GB) since 2026-12-25, when
 # Frigate and bge-m3 went to luna; stella's card is the transcription's
 # (stt-deployment.yaml). First on stella (2026-12-23).
 apiVersion: apps/v1
