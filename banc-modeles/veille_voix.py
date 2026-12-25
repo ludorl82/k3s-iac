@@ -111,39 +111,48 @@ def scale(v, target, replicas=None):
 
 
 def pause(v, watch, state):
-    """Frees the card before the measurements: the service of `pause` goes to
-    zero when it lives on the node measured. Written to the state first, so
-    that a watch that dies leaves a note the next run acts on. An error here
-    stops the run: measuring next to it would say « does not fit » wrongly."""
-    target = watch.get("pause")
-    if not target or target["noeud"] != watch["noeud"]:
-        return None
-    wanted, _ = scale(v, target)
-    if not wanted:
-        return None                      # already stopped by someone: not ours to restart
-    state["pause"] = {"replicas": wanted, "date": v.NOW.isoformat(timespec="seconds")}
-    v.s3_write("voix-etat.json", state)
-    scale(v, target, 0)
+    """Frees the cards before the measurements: every service of `pause` (the
+    house's speech models on the speech nodes) goes to zero. Written to the
+    state first, service by service, so that a watch that dies leaves a note
+    the next run acts on. An error here stops the run: measuring next to one
+    of them would say « does not fit » wrongly."""
+    note = {}
+    for target in watch.get("pause") or []:
+        name = f"{target['namespace']}/{target['deployment']}"
+        wanted, _ = scale(v, target)
+        if not wanted:
+            continue                     # already stopped by someone: not ours to restart
+        note[name] = wanted
+        state["pause"] = {"services": dict(note), "date": v.NOW.isoformat(timespec="seconds")}
+        v.s3_write("voix-etat.json", state)
+        scale(v, target, 0)
     deadline = time.monotonic() + PAUSE_WAIT_S
-    while scale(v, target)[1]:
-        if time.monotonic() > deadline:
-            resume(v, watch, state)
-            raise RuntimeError(f"{target['deployment']} still running after {PAUSE_WAIT_S} s")
-        time.sleep(5)
-    v.log(f"speech: {target['namespace']}/{target['deployment']} paused for the measurements")
-    return target
+    for target in watch.get("pause") or []:
+        name = f"{target['namespace']}/{target['deployment']}"
+        while name in note and scale(v, target)[1]:
+            if time.monotonic() > deadline:
+                resume(v, watch, state)
+                raise RuntimeError(f"{name} still running after {PAUSE_WAIT_S} s")
+            time.sleep(5)
+    if note:
+        v.log(f"speech: {', '.join(note)} paused for the measurements")
+    return note
 
 
 def resume(v, watch, state):
-    """Puts the paused service back, from the note in the state: after the
-    measurements, and at the start of a run when the one before died."""
-    note, target = state.get("pause"), watch.get("pause")
-    if not note or not target:
+    """Puts the paused services back, from the note in the state: after the
+    measurements, and at the start of a run when the one before died. A note
+    from before 2026-12-25 names no service: it was voix/stt."""
+    note = state.get("pause")
+    if not note:
         return
-    scale(v, target, note["replicas"])
+    services = note.get("services") or {"voix/stt": note["replicas"]}
+    for name, replicas in services.items():
+        namespace, deployment = name.split("/")
+        scale(v, {"namespace": namespace, "deployment": deployment}, replicas)
+        v.log(f"speech: {name} back to {replicas}")
     del state["pause"]
     v.s3_write("voix-etat.json", state)
-    v.log(f"speech: {target['namespace']}/{target['deployment']} back to {note['replicas']}")
 
 
 def archive():

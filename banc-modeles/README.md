@@ -313,18 +313,20 @@ generates no text and llama-server answers 501 to the chat (2026-12-24).
 
 ## Speech-to-text (stt.py)
 
-Stopped on 2026-12-24, started again on 2026-12-25 (Ludo). stella's card
-holds the house's own speech-to-text (`voix/`, « Transcription »), so the
-watch **pauses it for its measurements**: `veille.pause` in
-`stt-catalogue.json` names the Deployment, `veille_voix.py` scales it to zero
-(its Scale subresource only, Role `banc-pause-stt` in `voix/`), waits for the
-pod to go, measures, and puts the replicas back in a `finally`. The house's
-relay falls back by itself meanwhile (`voix/README.md`). The note
-`pause` in `voix-etat.json` is written before the scale-down: a watch that
-dies leaves it, and the next run puts the service back first. A service
-someone already stopped is left alone. A cleanup run takes no card and pauses
-nothing. A measurement **by hand** still needs the service scaled to zero
-first: `kubectl -n voix scale deploy/stt --replicas=0`.
+Stopped on 2026-12-24, started again on 2026-12-25 (Ludo). The cards of the
+two speech nodes hold the house's own speech models (`voix/`): the
+transcription on stella, the voice on vega. The watch **takes both cards for
+its measurements** (Ludo, 2026-12-25): `veille.pause` in `stt-catalogue.json`
+lists the two Deployments, `veille_voix.py` scales them to zero (their Scale
+subresource only, Role `banc-pause-stt` in `voix/`), waits for the pods to
+go, measures, and puts the replicas back in a `finally`. The house's relay
+falls back by itself meanwhile (`voix/README.md`). The note `pause` in
+`voix-etat.json` is written before each scale-down: a watch that dies leaves
+it, and the next run puts the services back first. A service someone already
+stopped is left alone. A cleanup run takes no card and pauses nothing. What
+else lives on vega's card (bge-m3, Frigate) is not the house's speech and is
+left running. A measurement **by hand** still needs the service scaled to
+zero first: `kubectl -n voix scale deploy/stt --replicas=0`.
 
 A second bench, apart from the chat models: **which open engine hears Québec
 French, and what does it cost on one card?** `banc.py` only speaks

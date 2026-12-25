@@ -23,12 +23,11 @@
     "noeud": "stella",
     "noeuds_permis": ["stella", "vega"],
     "cartes_publiees": ["RTX 3050"],
-    "pause": {
-      "_doc": "The service that holds the card of a node: scaled to zero while the watch measures there, then put back (veille_voix.py). The house's transcription has a relay that falls back by itself (voix/relais).",
-      "noeud": "stella",
-      "namespace": "voix",
-      "deployment": "stt"
-    },
+    "pause_doc": "The house's speech models (Home Assistant's ears and voice) that hold the cards of the speech nodes: all scaled to zero while the watch measures, then put back (veille_voix.py), so that the bench has both cards to itself (Ludo, 2026-12-25). The house's relay falls back by itself meanwhile (voix/relais).",
+    "pause": [
+      {"noeud": "stella", "namespace": "voix", "deployment": "stt"},
+      {"noeud": "vega", "namespace": "voix", "deployment": "voix"}
+    ],
     "jeu": "cv-qc-v1",
     "par_nuit": 2,
     "menage_jours": 7,
