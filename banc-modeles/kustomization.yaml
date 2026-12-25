@@ -40,6 +40,12 @@ configMapGenerator:
       - veille_decision.py
       - decision.py
       - decision-catalogue.json
+    # Server-side: a client-side apply copies the whole ConfigMap into an
+    # annotation capped at 256 KiB, and the scripts are past that. The next
+    # limit is the size of a ConfigMap itself, 1 MiB.
+    options:
+      annotations:
+        argocd.argoproj.io/sync-options: ServerSideApply=true
 
 generatorOptions:
   disableNameSuffixHash: true
