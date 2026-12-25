@@ -3,7 +3,8 @@
 # Face), one disposable Job per model. See README.md, « Speech-to-text ».
 #
 # Apart from banc-veille on purpose: bob and its chat are not involved, so
-# this one may run by day and while the chat bench holds bob's cards.
+# this one may run while the chat bench holds bob's cards. At night only
+# (Cronicle, 0:30 and 3:30): it pauses the house's speech-to-text.
 #
 # stella's card holds the house's speech-to-text (voix/stt) since 2026-12-24.
 # The watch scales it to zero for the time of its measurements and puts it

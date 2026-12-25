@@ -354,9 +354,10 @@ clips one at a time, the way a voice assistant does.
   after 30. On a week without any measurement, the watch starts a run for
   the cleanup alone. Rules: `cache` in `stt-catalogue.json`.
 - `veille_voix.py`: the speech bench's own watch (CronJob `banc-voix`,
-  suspended; Cronicle « Banc d'essai de la voix » started it four times a
-  day until 2026-12-24). Apart from the chat bench since 2026-12-24: it runs on stella, stops
-  nothing, and so needs neither the night nor to wait for bob. It measures
+  suspended; Cronicle « Banc d'essai de la voix » starts it at 0:30 and
+  3:30). Apart from the chat bench since 2026-12-24: it runs on stella and
+  does not wait for bob. At night only since 2026-12-25, because it pauses
+  the house's speech-to-text to measure. It measures
   what the speech catalogue holds and has not been measured yet, then what
   is new on Hugging Face: recent speech-to-text models that `transformers`
   loads, tagged French or from a followed author (`decouverte` in
