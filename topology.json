@@ -71,11 +71,6 @@
       "to": "app:bge-m3"
     },
     {
-      "from": "workload:bge-m3/bge-m3",
-      "kind": "pinned-to",
-      "to": "host:luna"
-    },
-    {
       "from": "route:bge-m3/bge-m3",
       "kind": "part-of",
       "to": "app:bge-m3"
@@ -147,6 +142,11 @@
     },
     {
       "from": "route:frigate/frigate-secure",
+      "kind": "part-of",
+      "to": "app:frigate"
+    },
+    {
+      "from": "workload:frigate/return-to-luna",
       "kind": "part-of",
       "to": "app:frigate"
     },
@@ -858,6 +858,16 @@
         ]
       },
       "source": "frigate/ingressroute.yaml"
+    },
+    {
+      "id": "workload:frigate/return-to-luna",
+      "kind": "workload",
+      "label": "return-to-luna",
+      "layer": "cluster",
+      "meta": {
+        "kind": "CronJob"
+      },
+      "source": "frigate/return-to-luna.yaml"
     },
     {
       "id": "workload:frigate/recording-watchdog",

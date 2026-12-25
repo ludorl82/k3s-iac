@@ -1,13 +1,16 @@
 # Frigate NVR. Stateless on the node since 2026-10-24: the data is on the
 # QNAP (storage.yaml), so the pod could run on any node with an NVIDIA card.
-# Pinned to luna since 2026-12-25 (Ludo's call): luna's RTX 3050 6 GB is for
-# Frigate and the embeddings (bge-m3/) and nothing else, about 1.5 GB of it
-# used. There is no device plugin, so nothing enforces that: it holds because
-# no other manifest asks for luna's card (voice on vega, transcription on
-# stella, benches on bob/stella/vega, the decision models' bench on luna's CPU
-# only). Do not add a third. With luna down, Frigate waits: to run it
-# elsewhere meanwhile, change the hostname below (vega and stella keep the
-# ports open). Before that it was on vega (2026-12-24), and until 2026-10-24
+# On luna by preference, vega in relief (Ludo, 2026-12-25). luna's RTX 3050
+# 6 GB is for Frigate and the embeddings (bge-m3/) and nothing else, about
+# 1.5 GB of it used. There is no device plugin, so nothing enforces that: it
+# holds because no other manifest asks for luna's card (voice on vega,
+# transcription on stella, benches on bob/stella/vega, the decision models'
+# bench on luna's CPU only). Do not add a third. With luna down, the pod
+# starts on vega, next to the voice, about six minutes later (the node's 300 s
+# eviction delay); return-to-luna.yaml brings it back. Not stella: the
+# transcription fills its card. A drain of luna alone does not move it (it
+# tolerates the cordon): it moves once luna is off.
+# Before that it was on vega (2026-12-24), and until 2026-10-24
 # one host held its data in /home/ludorl82/opt/frigate.
 #
 # Three containers share the pod:
@@ -61,6 +64,11 @@ spec:
             nodeSelectorTerms:
               - matchExpressions:
                   - { key: gpu, operator: In, values: [nvidia] }
+                  - { key: kubernetes.io/hostname, operator: In, values: [luna, vega] }
+          preferredDuringSchedulingIgnoredDuringExecution:
+            - weight: 100
+              preference:
+                matchExpressions:
                   - { key: kubernetes.io/hostname, operator: In, values: [luna] }
       initContainers:
         - name: restore
