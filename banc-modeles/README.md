@@ -264,7 +264,8 @@ After a night with measurements (a night with nothing new says nothing):
   (`cartes` in the catalogue), taken from `vram.pic_mio`. The model's page
   draws one bar per card. A run measured before the field existed gets it
   from its full result at the bench's next pass, new measurements or not
-  (or at the next `--publier`).
+  (or at the next `--publier`); a row still without one is tried again at
+  each pass. `cartes: "all"`, in the oldest results, is every card sampled.
 - **The official names**, `modeles` in the public file: for each published
   model, the name its author gives it and the author's Hugging Face repo
   (`qwen38-27b` → `Qwen3.8-27B`, `Qwen/Qwen3.8-27B`). The site shows the

@@ -76,6 +76,13 @@ class Quantization(unittest.TestCase):
                              ({}, self.VRAM), ({"cartes": "0"}, {"pic_mio": {"0": 1.5}, "total_mio": {"0": 12288}})):
             self.assertIsNone(veille.card_split(config, vram))
 
+    def test_all_is_every_card_sampled(self):
+        vram = {"pic_mio": {"2": 6649, "0": 5411, "1": 5923}, "total_mio": {"0": 12288, "1": 12288, "2": 12288}}
+        self.assertEqual(veille.card_split({"id": "3x3060", "cartes": "all"}, vram),
+                         [[5411, 12288], [5923, 12288], [6649, 12288]])
+        self.assertIsNone(veille.card_split({"cartes": "all"}, {**vram, "total_mio": {"0": 12288}}))
+        self.assertIsNone(veille.card_split({"cartes": "all"}, {}))
+
     def test_the_split_reaches_the_public_file_only_whole(self):
         row = {"date": "2026-12-22T05:00:12+00:00", "moteur": "llamacpp", "version": "b13409",
                "modele": "qwen38-27b", "config": "3x3060", "statut": "ok"}
@@ -94,7 +101,8 @@ class Quantization(unittest.TestCase):
         rows = [{"moteur": "llamacpp", "statut": "ok", "fichier": "resultats/a.json"},
                 {"moteur": "llamacpp", "statut": "ne_rentre_pas", "fichier": "resultats/b.json"},
                 {"moteur": "ollama", "statut": "ok", "fichier": "resultats/c.json"},
-                {"moteur": "llamacpp", "statut": "ok", "fichier": "resultats/d.json", "vram_cartes_mio": None}]
+                {"moteur": "llamacpp", "statut": "ok", "fichier": "resultats/d.json",
+                 "vram_cartes_mio": [[1, 12288]]}]
         with mock.patch.object(veille, "s3_read", return_value=full) as read:
             self.assertTrue(veille.backfill_cards(rows))
             self.assertFalse(veille.backfill_cards(rows))
@@ -110,6 +118,16 @@ class Quantization(unittest.TestCase):
             late = [{"moteur": "llamacpp", "statut": "ok", "fichier": "resultats/e.json"}]
             self.assertFalse(veille.backfill_cards(late))
         self.assertNotIn("vram_cartes_mio", late[0])
+
+    def test_a_row_left_without_a_split_is_tried_again(self):
+        rows = [{"moteur": "llamacpp", "statut": "ok", "fichier": "resultats/a.json"}]
+        with mock.patch.object(veille, "s3_read", return_value={"config": {"cartes": "0,7"}, "vram": self.VRAM}):
+            self.assertTrue(veille.backfill_cards(rows))
+            self.assertIsNone(rows[0]["vram_cartes_mio"])
+            self.assertFalse(veille.backfill_cards(rows))        # nothing new: nothing written
+        with mock.patch.object(veille, "s3_read", return_value={"config": {"cartes": "0"}, "vram": self.VRAM}):
+            self.assertTrue(veille.backfill_cards(rows))
+        self.assertEqual(rows[0]["vram_cartes_mio"], [[5411, 12288]])
 
 
 class OfficialNames(unittest.TestCase):
