@@ -27,7 +27,8 @@ After a night of measurements, two more outputs:
 
 `python3 veille.py --plan` tells what would be measured, without writing or
 starting anything. `python3 veille.py --publier` only republishes the public
-file from index.json. Standard library + aws CLI + ssh (alpine).
+file from index.json, after giving the older rows their split over the cards
+(`vram_cartes_mio`) from their full results. Standard library + aws CLI + ssh (alpine).
 
 What the owner reads stays in French on purpose: the Kuma push message
 (SUMMARY, LAGS, and the exceptions that can end up in it), the ntfy title and
@@ -602,6 +603,54 @@ def wait_for_lease(minutes=None, step=300):
 
 # --------------------------------------------------------------------------
 
+def card_split(config, vram):
+    """How a run sat on its cards: [[peak, size], ...] in MiB, one pair per
+    card of the set, in the set's order. The bench samples every card of bob
+    (`vram.pic_mio`, keyed by nvidia-smi's index); the set's `cartes` says
+    which ones ran the model. None when a card of the set is missing."""
+    if not isinstance(config, dict) or not isinstance(vram, dict):
+        return None
+    peaks, sizes = vram.get("pic_mio") or {}, vram.get("total_mio") or {}
+    out = []
+    for i in str(config.get("cartes", "")).split(","):
+        pair = [peaks.get(i), sizes.get(i)]
+        if not all(isinstance(v, int) and not isinstance(v, bool) for v in pair):
+            return None
+        out.append(pair)
+    return out
+
+
+def backfill_cards(rows):
+    """Gives the rows measured before `vram_cartes_mio` existed their split,
+    from each run's full result, which always had it. A row is read once:
+    it keeps the key afterwards, None included. Returns True if a row changed."""
+    changed = False
+    for r in rows:
+        if ("vram_cartes_mio" in r or r.get("statut") != "ok" or r.get("moteur") not in ENGINE_LABELS
+                or not r.get("fichier")):
+            continue
+        try:
+            full = s3_read(r["fichier"], {})
+        except (RuntimeError, ValueError) as e:
+            log(f"card split: {r['fichier']} unreadable ({e}), tried again next time")
+            continue
+        r["vram_cartes_mio"] = card_split(full.get("config"), full.get("vram"))
+        changed = True
+    return changed
+
+
+def catch_up(index):
+    """Brings the rows of index.json and contextes.json up to date with the
+    fields added since they were measured. Returns True if a row changed."""
+    changed = backfill_cards(index)
+    if changed:
+        s3_write("index.json", index)
+    if backfill_cards(CONTEXT_ROWS):
+        s3_write("contextes.json", CONTEXT_ROWS)
+        changed = True
+    return changed
+
+
 def summarize(s3_key, item, r):
     perf = r.get("perf") or {}
     context = {"contexte": item["contexte"], "cache_kv": item["kv"], "ttft_plein_s": perf.get("ttft_plein_s"),
@@ -613,6 +662,7 @@ def summarize(s3_key, item, r):
             "part_gpu": r.get("part_gpu"), "decode_jps": perf.get("decode_jps"),
             "prefill_jps": perf.get("prefill_jps"), "ttft_court_s": perf.get("ttft_court_s"),
             "chargement_s": r.get("chargement_s"), "vram_pic_total_mio": (r.get("vram") or {}).get("pic_total_mio"),
+            "vram_cartes_mio": card_split(item["config"], r.get("vram")) if r.get("statut") == "ok" else None,
             "qualite": {k: f"{v['score']}/{v['sur']}" for k, v in (r.get("qualite") or {}).items() if "score" in v}}
 
 
@@ -651,18 +701,27 @@ CONTEXT_ROWS = []          # contextes.json, read once by main()
 def main():
     CONTEXT_ROWS[:] = s3_read("contextes.json", [])
     if PUBLISH_ONLY:
-        return 0 if publish(s3_read("index.json", [])) else 1
+        index = s3_read("index.json", [])
+        catch_up(index)
+        return 0 if publish(index) else 1
     state = s3_read("etat.json", {})
     versions, plan = make_plan(state)
     log(f"versions under test: {versions}")
     if not plan:
         log("nothing new: bob is not touched")
+        # A field the older rows lacked is worth a publication of its own.
+        if not PLAN_ONLY:
+            index = s3_read("index.json", [])
+            if catch_up(index) and not publish(index):
+                SUMMARY[0] += " ; fichier public NON publié"
+                return 1
         return 0
     for item in plan:
         log(f"planned: {item['cle']}")
     if PLAN_ONLY:
         return 0
     index = s3_read("index.json", [])
+    catch_up(index)
     for engine, version in versions.items():
         if version:
             old = state.get("moteurs", {}).get(engine, {})
@@ -878,6 +937,21 @@ def is_excluded(model_id):
     return any(re.search(x, model_id) for x in CATALOG["decouverte"].get("exclure", []))
 
 
+def public_cards(split, config_id):
+    """The split of a run over its cards, or None: one [peak, size] pair of
+    whole MiB per card of the set, a peak no bigger than its card. The site
+    drops a list of another length (labodeludo.dev src/lib/banc.ts)."""
+    count = next((len(c["cartes"].split(",")) for c in CATALOG["configs"] if c["id"] == config_id), 0)
+    if not isinstance(split, list) or len(split) != count:
+        return None
+    for pair in split:
+        if (not isinstance(pair, list) or len(pair) != 2
+                or not all(isinstance(v, int) and not isinstance(v, bool) for v in pair)
+                or not 1024 <= pair[1] <= 2 ** 20 or not 0 <= pair[0] <= pair[1]):
+            return None
+    return split
+
+
 def public_row(r):
     """One index.json row → one public row, or None. Allowlist of fields,
     every value checked: an unexpected value drops the row, never goes
@@ -897,6 +971,9 @@ def public_row(r):
         v = r.get(k)
         if isinstance(v, (int, float)) and not isinstance(v, bool) and 0 <= v < 1e7:
             out[k] = v
+    cards = public_cards(r.get("vram_cartes_mio"), r["config"]) if r["statut"] == "ok" else None
+    if cards:
+        out["vram_cartes_mio"] = cards
     out["qualite"] = {k: v for k, v in (r.get("qualite") or {}).items()
                       if k in SUITES and SCORE_OK.match(str(v))}
     return out
