@@ -43,3 +43,9 @@ configMapGenerator:
 
 generatorOptions:
   disableNameSuffixHash: true
+  # Server-side apply for this ConfigMap: a client-side apply copies the whole
+  # object into the « last-applied-configuration » annotation, which is capped
+  # at 262144 bytes. The scripts passed it on 2026-12-25 and Argo CD refused
+  # every sync of banc-scripts from then on (the cluster kept the old scripts).
+  annotations:
+    argocd.argoproj.io/sync-options: ServerSideApply=true
