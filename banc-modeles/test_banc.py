@@ -72,6 +72,11 @@ class Quantization(unittest.TestCase):
         split = veille.card_split({"id": "3x3060", "cartes": "0,1,3"}, self.VRAM)
         self.assertEqual(split, [[5411, 12288], [5923, 12288], [6649, 12288]])
         self.assertEqual(veille.card_split({"cartes": "0"}, self.VRAM), [[5411, 12288]])
+        old = {"pic_mio": {"0": 6041, "2": 6279, "1": 6235}, "total_mio": {"0": 12288, "1": 12288, "2": 12288}}
+        self.assertEqual(veille.card_split({"id": "3x3060", "cartes": "all"}, old),
+                         [[6041, 12288], [6235, 12288], [6279, 12288]])
+        self.assertEqual(len(veille.card_split({"cartes": "all"}, self.VRAM)), 4)
+        self.assertIsNone(veille.card_split({"cartes": "all"}, {"pic_mio": {}, "total_mio": {}}))
         for config, vram in (({"cartes": "0,7"}, self.VRAM), ({"cartes": "0"}, None), ("3x3060", self.VRAM),
                              ({}, self.VRAM), ({"cartes": "0"}, {"pic_mio": {"0": 1.5}, "total_mio": {"0": 12288}})):
             self.assertIsNone(veille.card_split(config, vram))
@@ -94,13 +99,21 @@ class Quantization(unittest.TestCase):
         rows = [{"moteur": "llamacpp", "statut": "ok", "fichier": "resultats/a.json"},
                 {"moteur": "llamacpp", "statut": "ne_rentre_pas", "fichier": "resultats/b.json"},
                 {"moteur": "ollama", "statut": "ok", "fichier": "resultats/c.json"},
-                {"moteur": "llamacpp", "statut": "ok", "fichier": "resultats/d.json", "vram_cartes_mio": None}]
+                {"moteur": "llamacpp", "statut": "ok", "fichier": "resultats/d.json", "vram_cartes_mio": None,
+                 "vram_cartes_lu": veille.SPLIT_RULE}]
         with mock.patch.object(veille, "s3_read", return_value=full) as read:
             self.assertTrue(veille.backfill_cards(rows))
             self.assertFalse(veille.backfill_cards(rows))
         read.assert_called_once_with("resultats/a.json", {})
         self.assertEqual(rows[0]["vram_cartes_mio"], [[5411, 12288], [5923, 12288], [6649, 12288]])
         self.assertNotIn("vram_cartes_mio", rows[1])
+        # A row the first rule left without a split is read once more, then left alone.
+        again = [{"moteur": "llamacpp", "statut": "ok", "fichier": "resultats/g.json", "vram_cartes_mio": None}]
+        with mock.patch.object(veille, "s3_read", return_value={"config": {"cartes": "0,7"}, "vram": self.VRAM}) as read:
+            self.assertTrue(veille.backfill_cards(again))
+            self.assertFalse(veille.backfill_cards(again))
+        read.assert_called_once_with("resultats/g.json", {})
+        self.assertEqual((again[0]["vram_cartes_mio"], again[0]["vram_cartes_lu"]), (None, veille.SPLIT_RULE))
         with mock.patch.object(veille, "s3_read", return_value=full), \
                 mock.patch.object(veille, "s3_write") as written, mock.patch.object(veille, "CONTEXT_ROWS", []):
             self.assertTrue(veille.catch_up([{"moteur": "llamacpp", "statut": "ok", "fichier": "resultats/f.json"}]))

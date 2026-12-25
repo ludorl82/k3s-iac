@@ -603,16 +603,29 @@ def wait_for_lease(minutes=None, step=300):
 
 # --------------------------------------------------------------------------
 
+SPLIT_RULE = 2             # which card_split() last read a row without a split
+
+
 def card_split(config, vram):
     """How a run sat on its cards: [[peak, size], ...] in MiB, one pair per
     card of the set, in the set's order. The bench samples every card of bob
     (`vram.pic_mio`, keyed by nvidia-smi's index); the set's `cartes` says
-    which ones ran the model. None when a card of the set is missing."""
+    which ones ran the model. None when a card of the set is missing.
+
+    Until 2026-12-18 the three-card set was written « all »: every card the
+    bench sampled, in index order. The public file still wants one pair per
+    card of the set, so such a run with a fourth card in it is not published."""
     if not isinstance(config, dict) or not isinstance(vram, dict):
         return None
     peaks, sizes = vram.get("pic_mio") or {}, vram.get("total_mio") or {}
+    if not isinstance(peaks, dict) or not isinstance(sizes, dict):
+        return None
+    cards = str(config.get("cartes", ""))
+    wanted = sorted((i for i in peaks if str(i).isdigit()), key=int) if cards == "all" else cards.split(",")
+    if not wanted:
+        return None
     out = []
-    for i in str(config.get("cartes", "")).split(","):
+    for i in wanted:
         pair = [peaks.get(i), sizes.get(i)]
         if not all(isinstance(v, int) and not isinstance(v, bool) for v in pair):
             return None
@@ -622,12 +635,14 @@ def card_split(config, vram):
 
 def backfill_cards(rows):
     """Gives the rows measured before `vram_cartes_mio` existed their split,
-    from each run's full result, which always had it. A row is read once:
-    it keeps the key afterwards, None included. Returns True if a row changed."""
+    from each run's full result, which always had it. A row without a split
+    is read once per SPLIT_RULE: it is marked `vram_cartes_lu` afterwards,
+    split found or not, and read again only when the rule learns something
+    (2: the « all » of the older three-card runs). Returns True if a row changed."""
     changed = False
     for r in rows:
-        if ("vram_cartes_mio" in r or r.get("statut") != "ok" or r.get("moteur") not in ENGINE_LABELS
-                or not r.get("fichier")):
+        if (r.get("vram_cartes_mio") is not None or r.get("vram_cartes_lu") == SPLIT_RULE
+                or r.get("statut") != "ok" or r.get("moteur") not in ENGINE_LABELS or not r.get("fichier")):
             continue
         try:
             full = s3_read(r["fichier"], {})
@@ -635,6 +650,7 @@ def backfill_cards(rows):
             log(f"card split: {r['fichier']} unreadable ({e}), tried again next time")
             continue
         r["vram_cartes_mio"] = card_split(full.get("config"), full.get("vram"))
+        r["vram_cartes_lu"] = SPLIT_RULE
         changed = True
     return changed
 
