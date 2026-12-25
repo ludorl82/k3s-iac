@@ -314,18 +314,21 @@ generates no text and llama-server answers 501 to the chat (2026-12-24).
 ## Speech-to-text (stt.py)
 
 Stopped on 2026-12-24, started again on 2026-12-25 (Ludo). The cards of the
-two speech nodes hold the house's own speech models (`voix/`): the
-transcription on stella, the voice on vega. The watch **takes both cards for
+two speech nodes are held by the house: its speech models (`voix/`, the
+transcription on stella, the voice on vega), and on vega also the cameras
+(Frigate) and the embeddings (bge-m3). The watch **takes both cards whole for
 its measurements** (Ludo, 2026-12-25): `veille.pause` in `stt-catalogue.json`
-lists the two Deployments, `veille_voix.py` scales them to zero (their Scale
-subresource only, Role `banc-pause-stt` in `voix/`), waits for the pods to
-go, measures, and puts the replicas back in a `finally`. The house's relay
-falls back by itself meanwhile (`voix/README.md`). The note `pause` in
+lists the four Deployments, `veille_voix.py` scales them to zero (their Scale
+subresource only: `rbac-banc.yaml` in `voix/`, `frigate/` and `bge-m3/`),
+waits for the pods to go, measures, and puts the replicas back in a
+`finally`. Meanwhile the house's relay falls back by itself
+(`voix/README.md`), **the cameras record nothing** (their Kuma heartbeat
+stops), and the site's chat has no semantic search. That is why the bench
+runs at night, twice, 55 minutes at most each. The note `pause` in
 `voix-etat.json` is written before each scale-down: a watch that dies leaves
 it, and the next run puts the services back first. A service someone already
-stopped is left alone. A cleanup run takes no card and pauses nothing. What
-else lives on vega's card (bge-m3, Frigate) is not the house's speech and is
-left running. A measurement **by hand** still needs the service scaled to
+stopped is left alone. A cleanup run takes no card and pauses nothing. A
+measurement **by hand** still needs the service scaled to
 zero first: `kubectl -n voix scale deploy/stt --replicas=0`.
 
 A second bench, apart from the chat models: **which open engine hears Québec

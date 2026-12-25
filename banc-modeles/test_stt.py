@@ -181,7 +181,7 @@ class Run(unittest.TestCase):
         files = {"voix-etat.json": state or {}, "voix-index.json": []}
         jobs, sent = [], []
         services = {name: {"spec": {"replicas": replicas}, "status": {"replicas": replicas}}
-                    for name in ("stt", "voix")}
+                    for name in ("voix/stt", "voix/voix", "frigate/frigate", "bge-m3/bge-m3")}
         calls = [] if calls is None else calls
 
         class V:
@@ -195,8 +195,9 @@ class Run(unittest.TestCase):
 
             @staticmethod
             def k8s(method, path, body=None):
-                start, name, end = path.rpartition("/deployments/")[0], path.split("/")[-2], path.split("/")[-1]
-                assert (start, end) == ("/apis/apps/v1/namespaces/voix", "scale"), path
+                start, namespace, kind, name, end = path.rsplit("/", 4)
+                assert (start, kind, end) == ("/apis/apps/v1/namespaces", "deployments", "scale"), path
+                name = f"{namespace}/{name}"
                 service = services[name]         # KeyError: a Deployment the watch may not touch
                 if method == "PUT":
                     service["spec"]["replicas"] = service["status"]["replicas"] = body["spec"]["replicas"]
@@ -254,20 +255,26 @@ class Run(unittest.TestCase):
            "delai_median_s": 0.075, "delai_p90_s": 0.092, "temps_reel": 77.0, "chargement_s": 12.8,
            "vram_pic_mio": 1286, "erreur": "x", "torch": "2.16", "occupe_avant_mio": 900, "du_nas": True}
 
-    def test_the_house_speech_models_step_aside_for_a_measurement(self):
+    def test_what_holds_the_speech_cards_steps_aside_for_a_measurement(self):
         cat = veille_voix.catalogue()
-        self.assertEqual({(t["noeud"], t["deployment"]) for t in cat["veille"]["pause"]},
-                         {("stella", "stt"), ("vega", "voix")})
+        self.assertEqual({(t["noeud"], t["namespace"], t["deployment"]) for t in cat["veille"]["pause"]},
+                         {("stella", "voix", "stt"), ("vega", "voix", "voix"),
+                          ("vega", "frigate", "frigate"), ("vega", "bge-m3", "bge-m3")})
+        for t in cat["veille"]["pause"]:         # the Role that lets the watch scale it is in the same commit
+            rbac = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", t["namespace"], "rbac-banc.yaml"), encoding="utf-8").read()
+            self.assertIn(f'"{t["deployment"]}"', rbac.split("resourceNames:")[1].split("\n")[0])
+        down = [(f"{t['namespace']}/{t['deployment']}", 0) for t in cat["veille"]["pause"]]
+        up = [(name, 1) for name, _ in down]
         self.assertEqual({t["noeud"] for t in cat["veille"]["pause"]}, set(cat["veille"]["noeuds_permis"]))
         ok = {"modele": cat["modeles"][0]["id"], "statut": "ok", "wer": 0.07, "delai_median_s": 0.1, "vram_pic_mio": 1024}
         calls = []
         _, files, _, _ = self.watch([dict(ok), dict(ok)], calls=calls)
-        self.assertEqual(calls, [("stt", 0), ("voix", 0), "job", "job", ("stt", 1), ("voix", 1)])
+        self.assertEqual(calls, down + ["job", "job"] + up)
         self.assertNotIn("pause", files["voix-etat.json"])
         calls = []                                   # a Job that blows up: the service still comes back
         with self.assertRaises(OSError):
             self.watch([OSError("api")], calls=calls)
-        self.assertEqual(calls, [("stt", 0), ("voix", 0), "job", ("stt", 1), ("voix", 1)])
+        self.assertEqual(calls, down + ["job"] + up)
         calls = []                                   # stopped by someone else: left alone
         self.watch([dict(ok), dict(ok)], replicas=0, calls=calls)
         self.assertEqual(calls, ["job", "job"])
@@ -278,12 +285,12 @@ class Run(unittest.TestCase):
                  "menage": self.NOW.isoformat(), "pause": {"replicas": 1, "date": "2026-12-24T00:00:00+00:00"}}
         calls = []
         _, files, jobs, _ = self.watch([], state=state, replicas=0, calls=calls)
-        self.assertEqual((calls, jobs), ([("stt", 1)], []))     # a note from before both were paused
+        self.assertEqual((calls, jobs), ([("voix/stt", 1)], []))     # a note from before both were paused
         self.assertNotIn("pause", files["voix-etat.json"])
         state["pause"] = {"services": {"voix/stt": 1, "voix/voix": 1}, "date": "2026-12-25T00:00:00+00:00"}
         calls = []
         _, files, jobs, _ = self.watch([], state=state, replicas=0, calls=calls)
-        self.assertEqual((calls, jobs), ([("stt", 1), ("voix", 1)], []))
+        self.assertEqual((calls, jobs), ([("voix/stt", 1), ("voix/voix", 1)], []))
         self.assertNotIn("pause", files["voix-etat.json"])
 
     def test_the_public_row_is_an_allowlist(self):
