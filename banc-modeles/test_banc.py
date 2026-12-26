@@ -268,7 +268,7 @@ class Placement(unittest.TestCase):
         self.assertEqual(place["llamacpp"], "o/r:Q8_0")
         self.assertGreater(place["taille_max_go"], 50)
         item = self.plan(place)[-1]
-        self.assertEqual(item["config"]["cartes"], "0,1,3")
+        self.assertEqual(item["config"]["cartes"], "0,2,3")
         pod = veille.manifest("x", item, "mesure", "f")["spec"]["template"]["spec"]
         self.assertIn("-ot per_layer_token_embd=CPU", " ".join(pod["initContainers"][0]["args"]))
 
@@ -377,10 +377,10 @@ class Plan(unittest.TestCase):
 
     def test_only_the_three_3060_are_measured(self):
         # Ludo, 2026-12-24: the results are those of one kind of card. Bob's
-        # RTX 3050 (index 2) is in no config, so no Job ever sees it.
+        # RTX 3050 (index 1) is in no config, so no Job ever sees it.
         _, plan = veille.make_plan({})
         self.assertEqual({i["config"]["id"] for i in plan}, {"1x3060", "2x3060", "3x3060"})
-        self.assertEqual({c["cartes"] for c in veille.CATALOG["configs"]}, {"0", "0,3", "0,1,3"})
+        self.assertEqual({c["cartes"] for c in veille.CATALOG["configs"]}, {"0", "0,3", "0,2,3"})
         for m in veille.CATALOG["modeles"]:
             self.assertLessEqual(set(m.get("configs", [])), {"1x3060", "2x3060", "3x3060"}, m["id"])
         self.assertEqual({i["config"]["id"] for i in plan if i["modele"]["id"] == "hf-new"}, {"1x3060", "2x3060", "3x3060"})

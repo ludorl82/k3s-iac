@@ -5,9 +5,10 @@ run on a gamer's card?** bob has three 12 GB RTX 3060. Each model is
 measured on **one** card (`1x3060`, the gamer's card), on **two** (`2x3060`,
 24 GB, since 2026-12-25) and on all **three** (`3x3060`, 36 GB).
 
-Since 2026-12-18 bob holds a fourth card, an RTX 3050 8 GB (index 2). The
+Since 2026-12-18 bob holds a fourth card, an RTX 3050 (8 GB at index 2, then
+6 GB at index 1 since 2026-12-26). The
 configs therefore name their cards (`NVIDIA_VISIBLE_DEVICES` = `0`, `0,3` and
-`0,1,3`)
+`0,2,3`)
 instead of `all`, so that `3x3060` stays three 3060s and the numbers stay
 comparable from week to week. The indices follow PCI order: check them with
 `nvidia-smi --query-gpu=index,pci.bus_id,name --format=csv` whenever a card is
@@ -26,8 +27,11 @@ llama.cpp is measured on its **numbered releases** (v1.2.0), one every week or
 two, since 2026-12-24 (Ludo). Until then the bench followed the `bNNNNN` builds,
 published at almost every change merged: rows older than that date carry one.
 
-`2x3060` is `0,3`: the two cards in full slots, neither of them the one held at
-130 W (index 1). A model that names its `configs` is measured on two cards when
+On 2026-12-26 the 3060 that was held at 130 W (index 1) moved to the M.2
+adapter (index 2) and is back at 170 W, but it links at x4: `3x3060` was `0,1,3`
+until then, and its rows from before carry that limit.
+
+`2x3060` is `0,3`: the two cards in full slots, before and after that move. A model that names its `configs` is measured on two cards when
 its weights are under that config's `poids_max_go`. That limit, 22.5 GB, is an
 estimate between the two measured ones: correct it when a night says otherwise.
 
@@ -341,7 +345,7 @@ clips one at a time, the way a voice assistant does.
 
 - `stt-catalogue.json`: the models (pinned revisions), the image, the
   libraries, the sets of clips.
-- `voix-job.json`: one measurement = one Job, on stella's RTX 3060 Laptop (vega's RTX 3050 until 2026-12-24).
+- `voix-job.json`: one measurement = one Job, on stella's RTX 3050 8 GB since 2026-12-26 (its RTX 3060 Laptop before, vega's RTX 3050 until 2026-12-24).
   The speech models (transcription and synthesis) are only measured
   on stella and vega (Ludo, 2026-12-25): `veille.noeuds_permis` in
   `stt-catalogue.json`, and `veille_voix.py` refuses to write a Job for
