@@ -479,7 +479,8 @@ of the model's row: time of a decision, right answers, video memory taken.
 - **Whole on the card or not at all.** Before anything is fetched: the files,
   plus `marge_go` (context, buffers), plus `reserve_go` left free for the
   tenants, must fit in the memory free at that moment. Otherwise the result is
-  `ne_rentre_pas`. After loading, the memory the card gained and the log's
+  `ne_rentre_pas`. The estimate can be short (kev-4b, 2026-12-27): a server
+  the card refuses memory to at loading is `ne_rentre_pas` too. After loading, the memory the card gained and the log's
   count of layers must say the weights are there, or it is `pas_sur_la_carte`
   and no time is kept: a time measured half on the CPU is not the card's.
 - **Catching up.** A model whose CPU measurement is there without a `carte`
