@@ -1,7 +1,7 @@
 {
- "_": "The decision models' bench (README, « Decision models »): measured at night on luna, emptied of its guests first: on its CPU, then on its card (« carte »). « garder »: the files stay on the NAS; luna keeps nothing after a run.",
+ "_": "The decision models' bench (README, « Decision models »): measured at night, on the CPU of luna, emptied of its guests first, then on the RTX 3050 8 GB of stella and vega (« carte »). « garder »: the files stay on the NAS; the nodes keep nothing after a run.",
  "veille": {
-  "_": "« fils »: luna's six cores. « minutes »: the most one model may take, download included. « par_nuit »: models per run. « retour »: the hosts luna's guests move to, asked to send them back after the run.",
+  "_": "« noeud »: where the CPU Jobs run. « fils »: luna's six cores. « minutes »: the most one model may take, download included. « par_nuit »: models per run, and card Jobs per run. « retour »: the hosts luna's guests move to, asked to send them back after the run.",
   "noeud": "luna",
   "ssh": "ludorl82@luna.tptpt.in",
   "retour": [
@@ -14,11 +14,16 @@
   "par_nuit": 6,
   "minutes": 45,
   "carte": {
-   "_": "The second Job of a model: the same cases on luna's card, beside Frigate and bge-m3, which are never paused. The model must fit whole in the memory they leave: its files, « marge_go » for the context and the buffers, and « reserve_go » left free for them. Otherwise « ne_rentre_pas », never a partial offload. Remove this block and the bench is the CPU's alone.",
+   "_": "The second Job of a model: the same cases on the card of a speech node (« noeuds », each one of « noeuds_permis » in stt-catalogue.json: an RTX 3050 8 GB), one model per node at a time. The house's speech models hold those cards and are paused for the measurements (« pause » in stt-catalogue.json, Ludo 2026-12-27), so nothing is reserved for a tenant: « reserve_go » is 0. The model must fit whole: its files plus « marge_go » for the context and the buffers. Otherwise « ne_rentre_pas », never a partial offload. « attente_minutes »: how long the watch waits for the speech bench to give the cards back before leaving the card Jobs for another night. Remove this block and the bench is the CPU's alone.",
+   "noeuds": [
+    "stella",
+    "vega"
+   ],
    "image": "ghcr.io/ggml-org/llama.cpp:full-cuda-{version}",
    "marge_go": 0.7,
-   "reserve_go": 0.5,
-   "minutes": 20
+   "reserve_go": 0,
+   "minutes": 20,
+   "attente_minutes": 60
   }
  },
  "modeles": [

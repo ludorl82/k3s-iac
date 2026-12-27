@@ -180,18 +180,16 @@ class Card(unittest.TestCase):
         self.assertIsNone(decision.offloaded(os.devnull))
         self.assertIsNone(decision.offloaded("/nowhere.log"))
 
-    def test_the_cpu_job_leaves_the_files_to_the_cards(self):
-        with tempfile.TemporaryDirectory() as root:
-            os.makedirs(os.path.join(root, "gguf"))
-            open(os.path.join(root, "gguf", "M.gguf"), "wb").close()
-            env = {"DECISION_MODELE": '{"id": "m", "source": "o/r:Q8_0"}', "DECISION_SUITE": "1"}
-            with mock.patch.object(banc, "CACHE", root), mock.patch.dict(os.environ, env), mock.patch("builtins.print"), \
-                    mock.patch.object(decision, "measure", lambda m, u: {"modele": "m", "statut": "ok"}):
-                decision.main()
-                self.assertTrue(os.path.exists(os.path.join(root, "gguf", "M.gguf")))
-                with mock.patch.dict(os.environ, {"DECISION_CARTE": "1"}), \
-                        mock.patch.object(decision, "measure_card", lambda m, u: {"modele": "m", "statut": "ne_rentre_pas"}):
-                    decision.main()                           # the card's Job sweeps, whatever DECISION_SUITE says
+    def test_both_jobs_leave_nothing_on_their_node(self):
+        for card in ("", "1"):                                # the CPU's on luna, the card's on a speech node
+            with tempfile.TemporaryDirectory() as root:
+                os.makedirs(os.path.join(root, "gguf"))
+                open(os.path.join(root, "gguf", "M.gguf"), "wb").close()
+                env = {"DECISION_MODELE": '{"id": "m", "source": "o/r:Q8_0"}', "DECISION_CARTE": card}
+                done = lambda m, u: {"modele": "m", "statut": "ok"}
+                with mock.patch.object(banc, "CACHE", root), mock.patch.dict(os.environ, env), mock.patch("builtins.print"), \
+                        mock.patch.object(decision, "measure", done), mock.patch.object(decision, "measure_card", done):
+                    decision.main()
                 self.assertFalse(os.path.exists(os.path.join(root, "gguf")))
 
 
@@ -219,35 +217,47 @@ class Watch(unittest.TestCase):
         self.assertNotIn("archive", [v["name"] for v in vd.manifest(m, "v1.2.0", self.cat, NOW)["spec"]["template"]["spec"]["volumes"]])
         self.assertRegex(job["metadata"]["name"], r"^decision-1224-[0-9a-f]{8}$")
         self.assertNotIn("runtimeClassName", spec)
-        self.assertNotIn("DECISION_SUITE", [e["name"] for e in spec["containers"][0]["env"]])
 
     def test_the_cards_job(self):
         m = self.cat["modeles"][0]
-        cpu = vd.manifest(m, "v1.2.0", self.cat, NOW, nas=True, then_card=True)
-        job = vd.manifest(m, "v1.2.0", self.cat, NOW, nas=True, card=True)
-        spec, c = job["spec"]["template"]["spec"], job["spec"]["template"]["spec"]["containers"][0]
-        env = {e["name"]: e["value"] for e in c["env"]}
-        self.assertEqual((spec["nodeSelector"], spec["runtimeClassName"]), ({"kubernetes.io/hostname": "luna"}, "nvidia-cdi"))
-        self.assertEqual(c["image"], "ghcr.io/ggml-org/llama.cpp:full-cuda-v1.2.0")
-        self.assertEqual((env["DECISION_CARTE"], env["NVIDIA_VISIBLE_DEVICES"], env["DECISION_CARTE_MARGE_GO"],
-                          env["DECISION_CARTE_RESERVE_GO"]), ("1", "all", "0.7", "0.5"))
-        self.assertNotIn("DECISION_SUITE", env)
-        # The card is shared with Frigate and bge-m3: never asked for whole.
-        self.assertNotIn("limits", c["resources"])
-        self.assertNotIn("nvidia.com/gpu", json.dumps(job))
-        self.assertEqual(job["spec"]["activeDeadlineSeconds"], 1200)
-        self.assertNotEqual(job["metadata"]["name"], cpu["metadata"]["name"])
-        self.assertEqual({e["name"]: e["value"] for e in cpu["spec"]["template"]["spec"]["containers"][0]["env"]}["DECISION_SUITE"], "1")
+        cpu = vd.manifest(m, "v1.2.0", self.cat, NOW, nas=True)
+        for node in ("stella", "vega"):
+            job = vd.manifest(m, "v1.2.0", self.cat, NOW, nas=True, card=node)
+            spec, c = job["spec"]["template"]["spec"], job["spec"]["template"]["spec"]["containers"][0]
+            env = {e["name"]: e["value"] for e in c["env"]}
+            self.assertEqual((spec["nodeSelector"], spec["runtimeClassName"]), ({"kubernetes.io/hostname": node}, "nvidia-cdi"))
+            self.assertEqual(c["image"], "ghcr.io/ggml-org/llama.cpp:full-cuda-v1.2.0")
+            # The card is the model's alone: nothing is kept for a tenant.
+            self.assertEqual((env["DECISION_CARTE"], env["NVIDIA_VISIBLE_DEVICES"], env["DECISION_CARTE_MARGE_GO"],
+                              env["DECISION_CARTE_RESERVE_GO"]), ("1", "all", "0.7", "0"))
+            self.assertNotIn("nvidia.com/gpu", json.dumps(job))
+            self.assertEqual(job["spec"]["activeDeadlineSeconds"], 1200)
+            self.assertNotEqual(job["metadata"]["name"], cpu["metadata"]["name"])
+            # It fetches the files itself: the NAS is mounted there too.
+            self.assertIn("archive", [v["name"] for v in spec["volumes"]])
+        with self.assertRaises(ValueError):                   # luna's card is Frigate's and bge-m3's again
+            vd.manifest(m, "v1.2.0", self.cat, NOW, card="luna")
+
+    def test_the_cards_are_the_speech_nodes(self):
+        speech = vd.veille_voix.catalogue()["veille"]
+        nodes = self.cat["veille"]["carte"]["noeuds"]
+        self.assertEqual(nodes, ["stella", "vega"])
+        self.assertLessEqual(set(nodes), set(speech["noeuds_permis"]))
+        # What the speech bench pauses covers every node this one measures on.
+        self.assertLessEqual(set(nodes), {t["noeud"] for t in speech["pause"] if "noeud" in t})
+        self.assertNotIn(self.cat["veille"]["noeud"], nodes)
 
     def test_what_the_card_is_owed(self):
-        cat, (a, b) = self.cat, self.cat["modeles"][:2]
+        cat, (a, b, c) = self.cat, self.cat["modeles"][:3]
         state = {"mesures": {vd.key(a, "v1.2.0", cat): {"statut": "ok"},
-                             vd.key(b, "v1.2.0", cat): {"statut": "ok", "carte": "ne_rentre_pas"},
+                             vd.key(b, "v1.2.0", cat): {"statut": "ok", "carte": "ne_rentre_pas", "carte_noeud": "vega"},
+                             vd.key(c, "v1.2.0", cat): {"statut": "ok", "carte": "ok"},      # on luna's card, before
                              vd.key({"id": "hf-x", "source": "o/x:Q8_0"}, "v1.2.0", cat): {"statut": "ok"},
                              vd.key({"id": "big", "source": "o/big:Q8_0"}, "v1.2.0", cat): {"statut": "ne_rentre_pas"},
                              vd.key(a, "v1.1.0", cat): {"statut": "ok"}}}
         self.assertEqual(vd.card_owed(cat, state, "v1.2.0"),
-                         [{"id": a["id"], "source": a["source"]}, {"id": "hf-x", "source": "o/x:Q8_0"}])
+                         [{"id": a["id"], "source": a["source"]}, {"id": c["id"], "source": c["source"]},
+                          {"id": "hf-x", "source": "o/x:Q8_0"}])
 
     def test_discovery(self):
         fresh = (NOW - dt.timedelta(days=2)).isoformat()
@@ -293,64 +303,136 @@ class Watch(unittest.TestCase):
         self.assertEqual(vd.bring_back(["robin"], peers, log, down), ["robin"])
 
     def run_watch(self, **over):
+        """One run, the cluster and the bucket played. calls: « prepare », « job » (CPU), (« carte », node),
+        (« back », …), (service, replicas) for a scale, « notify »."""
         calls, notes = [], []
         self.notes, self.written = notes, {}
         cuda = over.get("cuda", True)
+        files = {"etat.json": {"moteurs": {"llamacpp": {"version": "v1.2.0"}}},
+                 **{k: v for k, v in over.items() if k.endswith(".json")}}
+        services = {name: {"spec": {"replicas": 1}, "status": {"replicas": 1}} for name in ("voix/stt", "voix/voix")}
+        self.services = services
+
+        def k8s(method, path, body=None):
+            if "/pods?" in path:                              # Frigate and bge-m3: on luna
+                return {"items": [{"spec": {"nodeName": "luna"}}]}
+            namespace, _, name, _ = path.rsplit("/", 4)[1:]
+            service = services[f"{namespace}/{name}"]         # KeyError: a Deployment the watch may not touch
+            if method == "PUT":
+                service["spec"]["replicas"] = service["status"]["replicas"] = body["spec"]["replicas"]
+                calls.append((f"{namespace}/{name}", body["spec"]["replicas"]))
+            return json.loads(json.dumps(service))
+
+        def write(k, o):
+            files[k] = self.written[k] = json.loads(json.dumps(o))
+            if k != "cartes-voix.json":
+                calls.append(k)
+
+        def job(manifest, marker):
+            card = manifest["metadata"]["labels"]["banc/mode"] == "decision-carte"
+            node = manifest["spec"]["template"]["spec"]["nodeSelector"]["kubernetes.io/hostname"]
+            calls.append(("carte", node) if card else "job")
+            if card:                                          # the cards are the bench's while it measures
+                assert [s["spec"]["replicas"] for s in services.values()] == [0, 0]
+                assert files["cartes-voix.json"]["banc"] == "decision"
+            r = (over["job"] if "job" in over else lambda *a: {"statut": "ok", "usages": {
+                "tout": {"justes": 5, "cas": 6, "ms_median": 900}}})(manifest, marker)
+            env = {e["name"]: e["value"] for e in manifest["spec"]["template"]["spec"]["containers"][0]["env"]}
+            return r and dict(r, modele=json.loads(env["DECISION_MODELE"])["id"])     # the Job names its model
+
         v = types.SimpleNamespace(
             NOW=NOW, PLAN_ONLY=over.get("plan_only", False), log=lambda m: None, get_json=lambda url: [],
-            image_exists=lambda i: cuda or "cuda" not in i,
+            image_exists=lambda i: cuda or "cuda" not in i, k8s=k8s, run_job_raw=job,
             nas_answers=lambda: True, notify=lambda *a: (calls.append("notify"), notes.append(a))[0],
-            s3_read=lambda k, d: {"moteurs": {"llamacpp": {"version": "v1.2.0"}}} if k == "etat.json" else over.get(k, d),
-            s3_write=lambda k, o: (calls.append(k), self.written.__setitem__(k, json.loads(json.dumps(o))))[0],
-            run_job_raw=lambda job, marker: (calls.append("carte" if job["metadata"]["labels"]["banc/mode"] == "decision-carte" else "job"),
-                                             {"modele": "m", "statut": "ok",
-                                              "usages": {"tout": {"justes": 5, "cas": 6, "ms_median": 900}}})[1])
-        if "job" in over:
-            v.run_job_raw = over["job"]
+            s3_read=lambda k, d: json.loads(json.dumps(files.get(k, d))), s3_write=write)
         back = lambda moved, peers, log: (calls.append(("back", moved, peers)), over.get("left", []))[1]
         with mock.patch.object(vd, "prepare", over.get("prepare", lambda t, log: (calls.append("prepare"), ([], ["robin"]))[1])), \
-                mock.patch.object(vd, "bring_back", back):
+                mock.patch.object(vd, "bring_back", back), mock.patch.object(vd.time, "sleep", lambda s: None):
             try:
                 return vd.run(v), calls
             except RuntimeError as e:
                 return e, calls
 
+    def cards(self, calls):
+        return [c[1] for c in calls if isinstance(c, tuple) and c[0] == "carte"]
+
     def test_nothing_new_does_not_touch_the_node(self):
-        done = {"mesures": {vd.key(m, "v1.2.0", self.cat): {} for m in self.cat["modeles"]}}
+        done = {"mesures": {vd.key(m, "v1.2.0", self.cat): {"statut": "ok", "carte": "ok", "carte_noeud": "stella"}
+                            for m in self.cat["modeles"]}}
         self.assertEqual(self.run_watch(**{"decision-etat.json": done}), ([], []))
 
-    def test_a_run_prepares_once_then_measures(self):
+    def test_a_run_measures_the_cpu_on_luna_then_the_cards_of_the_speech_nodes(self):
         results, calls = self.run_watch()
         self.assertEqual(calls[0], "prepare")
         n = self.cat["veille"]["par_nuit"]
-        self.assertEqual((calls.count("prepare"), calls.count("job"), calls.count("carte"), calls[-1]), (1, n, n, "notify"))
-        # The card's Job follows its model's CPU Job: it reads the files that one left.
-        self.assertEqual([c for c in calls if c in ("job", "carte")], ["job", "carte"] * n)
-        self.assertTrue(all(m["carte"] == "ok" for m in self.written["decision-etat.json"]["mesures"].values()))
-        self.assertEqual(self.written["decision-index.json"][0]["carte"]["usages"]["tout"]["ms_median"], 900)
+        self.assertEqual((calls.count("prepare"), calls.count("job"), len(self.cards(calls)), calls[-1]), (1, n, n, "notify"))
+        # The guests are back on luna before the speech models are paused, and
+        # those are back before anybody is told.
+        order = [c for c in calls if c in ("job", "notify") or isinstance(c, tuple) and c[0] != "carte" or c[:1] == ("carte",)]
+        order = ["carte" if c[:1] == ("carte",) else c[0] if isinstance(c, tuple) else c for c in order]
+        self.assertEqual(order, ["job"] * n + ["back", "voix/stt", "voix/voix"] + ["carte"] * n + ["voix/stt", "voix/voix", "notify"])
+        self.assertEqual([c for c in calls if isinstance(c, tuple) and c[0].startswith("voix/")],
+                         [("voix/stt", 0), ("voix/voix", 0), ("voix/stt", 1), ("voix/voix", 1)])
+        # One model per node at a time: both cards work.
+        self.assertEqual(set(self.cards(calls)), {"stella", "vega"})
+        state = self.written["decision-etat.json"]
+        self.assertTrue(all(m["carte"] == "ok" and m["carte_noeud"] in ("stella", "vega") for m in state["mesures"].values()))
+        self.assertNotIn("pause", state)
+        self.assertEqual(self.written["cartes-voix.json"], {})
+        row = self.written["decision-index.json"][0]
+        self.assertEqual((row["noeud"], row["carte"]["usages"]["tout"]["ms_median"]), ("luna", 900))
+        self.assertIn(row["carte"]["noeud"], ("stella", "vega"))
         self.assertIn(("back", ["robin"], ["ludorl82@stella.tptpt.in", "ludorl82@vega.tptpt.in"]), calls)
-        self.assertEqual(vd.failed(results), [])
+        self.assertEqual((vd.failed(results), len(results)), ([], n))
+        self.assertIn(f"{n} modèles", self.notes[0][0])
+
+    def test_the_speech_bench_holds_the_cards(self):
+        fresh = dt.datetime.now(dt.timezone.utc).isoformat()
+        results, calls = self.run_watch(**{"cartes-voix.json": {"banc": "voix", "date": fresh}})
+        n = self.cat["veille"]["par_nuit"]
+        # The CPU is measured, the cards wait for another night, nothing is paused and nothing is red.
+        self.assertEqual((calls.count("job"), self.cards(calls), vd.failed(results)), (n, [], []))
+        self.assertEqual([c for c in calls if isinstance(c, tuple) and c[0].startswith("voix/")], [])
+        self.assertEqual(self.services["voix/stt"]["spec"]["replicas"], 1)
+        self.assertEqual(len(vd.card_owed(self.cat, self.written["decision-etat.json"], "v1.2.0")), n)
+        self.assertNotIn("cartes-voix.json", self.written)
+        # A lease nobody gave back (a watch that died): the cards are free.
+        old = (dt.datetime.now(dt.timezone.utc) - dt.timedelta(hours=4)).isoformat()
+        _, calls = self.run_watch(**{"cartes-voix.json": {"banc": "voix", "date": old}})
+        self.assertEqual(len(self.cards(calls)), n)
+
+    def test_a_run_that_died_paused_is_repaired_by_the_next(self):
+        done = {"mesures": {vd.key(m, "v1.2.0", self.cat): {"statut": "ok", "carte": "ok", "carte_noeud": "vega"}
+                            for m in self.cat["modeles"]},
+                "pause": {"services": {"voix/stt": 1, "voix/voix": 1}, "date": "2026-12-27T06:00:00+00:00"}}
+        results, calls = self.run_watch(**{"decision-etat.json": done})
+        self.assertEqual((results, calls), ([], [("voix/stt", 1), ("voix/voix", 1), "decision-etat.json"]))
+        self.assertNotIn("pause", self.written["decision-etat.json"])
 
     def test_without_the_cuda_image_the_cpu_is_measured_and_the_card_is_owed(self):
         results, calls = self.run_watch(cuda=False)
-        self.assertEqual((calls.count("job"), calls.count("carte")), (self.cat["veille"]["par_nuit"], 0))
+        self.assertEqual((calls.count("job"), self.cards(calls)), (self.cat["veille"]["par_nuit"], []))
+        self.assertEqual([c for c in calls if isinstance(c, tuple) and c[0].startswith("voix/")], [])
         state = self.written["decision-etat.json"]
         self.assertTrue(all("carte" not in m for m in state["mesures"].values()))
         self.assertEqual(len(vd.card_owed(self.cat, state, "v1.2.0")), self.cat["veille"]["par_nuit"])
 
     def measured_on_the_cpu(self):
-        """Every model of the catalogue and one discovery, the way the nights before the card left them."""
+        """Every model of the catalogue and one discovery, the way the nights before 2026-12-27 left them:
+        some never on a card, the first on luna's."""
         models = self.cat["modeles"] + [{"id": "hf-x", "source": "o/x:Q8_0"}]
         state = {"mesures": {vd.key(m, "v1.2.0", self.cat): {"date": "d", "statut": "ok"} for m in models}}
+        state["mesures"][vd.key(models[0], "v1.2.0", self.cat)]["carte"] = "ok"
         index = [{"modele": m["id"], "source": m["source"], "statut": "ok", "version": "v1.2.0", "questions": 1,
                   "usages": {"tout": {"justes": 47, "cas": 53, "ms_median": 900}}} for m in models[:-1]]
         return models, {"decision-etat.json": state, "decision-index.json": index}
 
-    def test_models_measured_before_the_card_get_their_card_job_alone(self):
+    def test_models_measured_before_the_cards_get_their_card_job_alone_and_luna_is_not_touched(self):
         models, before = self.measured_on_the_cpu()
         n = self.cat["veille"]["par_nuit"]
         results, calls = self.run_watch(**before)
-        self.assertEqual((calls.count("prepare"), calls.count("job"), calls.count("carte")), (1, 0, n))
+        self.assertEqual((calls.count("prepare"), calls.count("job"), len(self.cards(calls))), (0, 0, n))
+        self.assertEqual([c for c in calls if isinstance(c, tuple) and c[0] == "back"], [])
         index, state = self.written["decision-index.json"], self.written["decision-etat.json"]
         # On the row the CPU wrote, not on a new one; the rest waits for the next night.
         self.assertEqual(len(index), len(models) - 1)
@@ -362,7 +444,7 @@ class Watch(unittest.TestCase):
         self.assertIn("47 justes sur 53, 0,9 s par décision ; carte : 5 justes, 900 ms", self.notes[0][1])
         # The night after: what is left, the discovery too, whose row was lost.
         results, calls = self.run_watch(**{"decision-etat.json": state, "decision-index.json": index})
-        self.assertEqual(calls.count("carte"), len(models) - n)
+        self.assertEqual(len(self.cards(calls)), len(models) - n)
         self.assertEqual(self.written["decision-index.json"][-1]["modele"], "hf-x")
         self.assertEqual(vd.card_owed(self.cat, self.written["decision-etat.json"], "v1.2.0"), [])
         self.assertEqual(self.run_watch(**{"decision-etat.json": self.written["decision-etat.json"]}), ([], []))
@@ -377,19 +459,23 @@ class Watch(unittest.TestCase):
                                         else {"modele": "m", "statut": "ok", "usages": {"tout": {"justes": 5, "cas": 6, "ms_median": 900}}})
         results, _ = self.run_watch(job=job("ne_rentre_pas"))
         self.assertEqual(vd.failed(results), [])
-        self.assertEqual(vd.line(results[0]), "m : 5 justes sur 6, 0,9 s par décision ; carte : ne_rentre_pas")
+        first = self.cat["modeles"][0]["id"]
+        self.assertEqual(vd.line(results[0]), f"{first} : 5 justes sur 6, 0,9 s par décision ; carte : ne_rentre_pas")
         self.assertEqual(self.written["decision-etat.json"]["mesures"][vd.key(self.cat["modeles"][0], "v1.2.0", self.cat)]["carte"],
                          "ne_rentre_pas")
         results, _ = self.run_watch(job=job("echec"))
-        self.assertEqual(vd.failed(results), ["m"] * self.cat["veille"]["par_nuit"])
-        results, _ = self.run_watch(job=lambda job, marker: None)      # no result line at all, on either Job
+        self.assertEqual(vd.failed(results), [m["id"] for m in self.cat["modeles"][:self.cat["veille"]["par_nuit"]]])
+        results, calls = self.run_watch(job=lambda job, marker: None)  # no result line at all: no CPU row, so no card Job
+        self.assertEqual((results[0]["statut"], "carte" in results[0], self.cards(calls)), ("echec", False, []))
+        _, before = self.measured_on_the_cpu()                         # no result line from the card's Job
+        results, _ = self.run_watch(job=lambda job, marker: None, **before)
         self.assertEqual(results[0]["carte"]["statut"], "echec")
 
     def test_without_the_block_the_bench_is_the_cpus_alone(self):
         cat = dict(self.cat, veille={k: v for k, v in self.cat["veille"].items() if k != "carte"})
         with mock.patch.object(vd, "catalogue", lambda: cat):
             _, calls = self.run_watch()
-        self.assertEqual((calls.count("job"), calls.count("carte")), (cat["veille"]["par_nuit"], 0))
+        self.assertEqual((calls.count("job"), self.cards(calls)), (cat["veille"]["par_nuit"], []))
         self.assertTrue(all("carte" not in m for m in self.written["decision-etat.json"]["mesures"].values()))
 
     def test_the_guests_come_back_even_when_a_job_blows_up(self):
@@ -399,17 +485,29 @@ class Watch(unittest.TestCase):
         self.assertIsInstance(error, RuntimeError)
         self.assertEqual([c[0] for c in calls if isinstance(c, tuple)], ["back"])
 
+    def test_the_speech_models_come_back_even_when_a_card_job_blows_up(self):
+        def boom(job, marker):
+            raise RuntimeError("the API server is away")
+        _, before = self.measured_on_the_cpu()
+        error, calls = self.run_watch(job=boom, **before)
+        self.assertIsInstance(error, RuntimeError)
+        self.assertEqual([c for c in calls if isinstance(c, tuple) and c[0].startswith("voix/")],
+                         [("voix/stt", 0), ("voix/voix", 0), ("voix/stt", 1), ("voix/voix", 1)])
+        self.assertLessEqual(len(self.cards(calls)), 2)       # what had not started never does
+        self.assertNotIn("pause", self.written["decision-etat.json"])
+        self.assertEqual(self.written["cartes-voix.json"], {})
+
     def test_a_guest_that_does_not_come_back_is_red(self):
         results, _ = self.run_watch(left=["robin"])
         self.assertEqual(vd.failed(results), ["luna"])
         self.assertIn("robin", results[-1]["erreur"])
-        self.assertEqual(vd.line(results[0]), "m : 5 justes sur 6, 0,9 s par décision ; carte : 5 justes, 900 ms")
+        self.assertEqual(vd.line(results[0]), f"{self.cat['modeles'][0]['id']} : 5 justes sur 6, 0,9 s par décision ; carte : 5 justes, 900 ms")
 
     def test_an_arcade_that_will_not_stop_is_red_and_nothing_runs(self):
         def busy(target, log):
             raise vd.Busy("une arcade ne s'est pas arrêtée")
         results, calls = self.run_watch(prepare=busy)
-        self.assertEqual((calls, vd.failed(results)), ([], ["luna"]))
+        self.assertEqual((calls, vd.failed(results)), (["notify"], ["luna"]))
 
     def test_the_line_keeps_the_dot_of_a_model_name(self):
         r = {"modele": "kev-0.8b", "statut": "ok", "usages": {"tout": {"justes": 35, "cas": 53, "ms_median": 253}}}
