@@ -21,7 +21,7 @@
 #   - dans le cluster : http://bge-m3.bge-m3.svc/v1/embeddings
 #   - réseau local    : https://embed.tptpt.in/v1/embeddings (pfsense-iac
 #                       data/dns.yaml -> ingress k3s, certificat *.tptpt.in)
-#   - Worker du site  : https://ollama.tptpt.net/v1/embeddings, que le
+#   - Worker du site  : https://cerveau.tptpt.net/v1/embeddings, que le
 #                       tunnel envoie ici (cloudflare-iac tunnels.tf)
 #
 # Le modèle (1,16 Go) est téléchargé une fois dans /var/lib/bge-m3 de luna
