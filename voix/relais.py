@@ -3,12 +3,12 @@
 Home Assistant talks to this server only, over the Wyoming protocol, and an
 Assist pipeline has no second engine, neither to speak nor to listen.
 
-The voice: each sentence is asked to the house's (serveur.py, on vega); when it
+The voice: each sentence is asked to the house's (serveur.py, on an arcade's card); when it
 refuses, fails or stays silent, Google Cloud says that sentence, from its
 beginning, and the rest of the answer.
 
 The ears: what was said is kept in memory until it is written down, by the
-house's (stt_serveur.py, on stella) or, when they fail, by Google Cloud.
+house's (stt_serveur.py, on an arcade's card) or, when they fail, by Google Cloud.
 Nobody has to say it twice.
 
 The next request goes back to the house as soon as it is there. No card, no

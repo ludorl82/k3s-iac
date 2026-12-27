@@ -1,6 +1,6 @@
 # The hosts the orchestrators dial, each through a forced command: bob (pause /
-# reprise of the chat server, nixos-iac hosts/bob) luna (emptied for the decision
-# models' bench, nixos-iac hosts/luna), and stella and vega (which send luna's
+# reprise of the chat server, nixos-iac hosts/bob) vega (emptied for the decision
+# models' bench, nixos-iac hosts/vega), and stella and luna (which send vega's
 # guests back, nixos-iac modules/decision-retour.nix), and the console
 # container on coquille, sshd on 2222 (the set of the day of the decision
 # models' bench, nixos-iac scripts/decision-jour.py). Its key is the one

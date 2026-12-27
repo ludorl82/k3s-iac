@@ -211,7 +211,7 @@ class Watch(unittest.TestCase):
         m = self.cat["modeles"][0]
         job = vd.manifest(m, "v1.2.0", self.cat, NOW, nas=True)
         spec = job["spec"]["template"]["spec"]
-        self.assertEqual(spec["nodeSelector"], {"kubernetes.io/hostname": "luna"})
+        self.assertEqual(spec["nodeSelector"], {"kubernetes.io/hostname": "vega"})
         self.assertEqual(spec["containers"][0]["image"], "ghcr.io/ggml-org/llama.cpp:full-v1.2.0")
         self.assertEqual([v["name"] for v in spec["volumes"]], ["cache", "scripts", "archive"])
         self.assertNotIn("archive", [v["name"] for v in vd.manifest(m, "v1.2.0", self.cat, NOW)["spec"]["template"]["spec"]["volumes"]])
@@ -221,7 +221,7 @@ class Watch(unittest.TestCase):
     def test_the_cards_job(self):
         m = self.cat["modeles"][0]
         cpu = vd.manifest(m, "v1.2.0", self.cat, NOW, nas=True)
-        for node in ("stella", "vega"):
+        for node in ("arcade1", "arcade2"):
             job = vd.manifest(m, "v1.2.0", self.cat, NOW, nas=True, card=node)
             spec, c = job["spec"]["template"]["spec"], job["spec"]["template"]["spec"]["containers"][0]
             env = {e["name"]: e["value"] for e in c["env"]}
@@ -231,27 +231,34 @@ class Watch(unittest.TestCase):
             self.assertEqual((env["DECISION_CARTE"], env["NVIDIA_VISIBLE_DEVICES"], env["DECISION_CARTE_MARGE_GO"],
                               env["DECISION_CARTE_RESERVE_GO"]), ("1", "all", "0.7", "0"))
             self.assertNotIn("nvidia.com/gpu", json.dumps(job))
+            # The arcades are reserved: tolerated. Game mode: never.
+            self.assertEqual([t["key"] for t in spec["tolerations"]], ["dedicated"])
             self.assertEqual(job["spec"]["activeDeadlineSeconds"], 1200)
             self.assertNotEqual(job["metadata"]["name"], cpu["metadata"]["name"])
             # It fetches the files itself: the NAS is mounted there too.
             self.assertIn("archive", [v["name"] for v in spec["volumes"]])
-        with self.assertRaises(ValueError):                   # luna's card is Frigate's and bge-m3's again
-            vd.manifest(m, "v1.2.0", self.cat, NOW, card="luna")
+        for elsewhere in ("stella", "vega", "luna"):          # stella's card is Frigate's and bge-m3's
+            with self.assertRaises(ValueError):
+                vd.manifest(m, "v1.2.0", self.cat, NOW, card=elsewhere)
 
     def test_the_cards_are_the_speech_nodes(self):
         speech = vd.veille_voix.catalogue()["veille"]
         nodes = self.cat["veille"]["carte"]["noeuds"]
-        self.assertEqual(nodes, ["stella", "vega"])
+        self.assertEqual(nodes, ["arcade1", "arcade2"])
         self.assertLessEqual(set(nodes), set(speech["noeuds_permis"]))
-        # What the speech bench pauses covers every node this one measures on.
-        self.assertLessEqual(set(nodes), {t["noeud"] for t in speech["pause"] if "noeud" in t})
+        # What the speech bench pauses is the house's speech, wherever it runs.
+        self.assertEqual({t["deployment"] for t in speech["pause"] if "si_pod" not in t}, {"stt", "voix"})
         self.assertNotIn(self.cat["veille"]["noeud"], nodes)
+        # The nodes that held these cards before: their measurements stand.
+        self.assertEqual(self.cat["veille"]["carte"]["noeuds_avant"], ["stella", "vega"])
 
     def test_what_the_card_is_owed(self):
         cat, (a, b, c) = self.cat, self.cat["modeles"][:3]
         state = {"mesures": {vd.key(a, "v1.2.0", cat): {"statut": "ok"},
                              vd.key(b, "v1.2.0", cat): {"statut": "ok", "carte": "ne_rentre_pas", "carte_noeud": "vega"},
                              vd.key(c, "v1.2.0", cat): {"statut": "ok", "carte": "ok"},      # on luna's card, before
+                             vd.key({"id": "hf-y", "source": "o/y:Q8_0"}, "v1.2.0", cat):
+                                 {"statut": "ok", "carte": "ok", "carte_noeud": "arcade2"},
                              vd.key({"id": "hf-x", "source": "o/x:Q8_0"}, "v1.2.0", cat): {"statut": "ok"},
                              vd.key({"id": "big", "source": "o/big:Q8_0"}, "v1.2.0", cat): {"statut": "ne_rentre_pas"},
                              vd.key(a, "v1.1.0", cat): {"statut": "ok"}}}
@@ -314,8 +321,9 @@ class Watch(unittest.TestCase):
         self.services = services
 
         def k8s(method, path, body=None):
-            if "/pods?" in path:                              # Frigate and bge-m3: on luna
-                return {"items": [{"spec": {"nodeName": "luna"}}]}
+            if path.startswith("/api/v1/nodes/"):             # game mode: the taint of an arcade
+                playing = path.rsplit("/", 1)[1] in over.get("playing", ())
+                return {"spec": {"taints": [{"key": "jeu", "value": "actif", "effect": "NoExecute"}] if playing else []}}
             namespace, _, name, _ = path.rsplit("/", 4)[1:]
             service = services[f"{namespace}/{name}"]         # KeyError: a Deployment the watch may not touch
             if method == "PUT":
@@ -396,12 +404,12 @@ class Watch(unittest.TestCase):
 
     def test_the_job_of_the_day_carries_its_cases(self):
         m, day = self.cat["modeles"][0], {"date": "2026-12-24", "usages": vd.daily_cases(self.cat, self.DAY)[0]}
-        job = vd.manifest(m, "v1.2.0", self.cat, NOW, card="vega", day=day)
+        job = vd.manifest(m, "v1.2.0", self.cat, NOW, card="arcade2", day=day)
         env = {e["name"]: e["value"] for e in job["spec"]["template"]["spec"]["containers"][0]["env"]}
         self.assertEqual(json.loads(env["DECISION_JOUR"]), day["usages"])
         self.assertEqual((env["DECISION_CARTE"], job["metadata"]["labels"]["banc/mode"], job["spec"]["activeDeadlineSeconds"]),
                          ("1", "decision-jour", 900))
-        self.assertNotEqual(job["metadata"]["name"], vd.manifest(m, "v1.2.0", self.cat, NOW, card="vega")["metadata"]["name"])
+        self.assertNotEqual(job["metadata"]["name"], vd.manifest(m, "v1.2.0", self.cat, NOW, card="arcade2")["metadata"]["name"])
         with self.assertRaises(ValueError):
             vd.manifest(m, "v1.2.0", self.cat, NOW, day=day)
         # In the Job, those cases are the ones asked.
@@ -419,7 +427,7 @@ class Watch(unittest.TestCase):
         results, calls = self.run_watch(**{"decision-etat.json": state, "decision-jour/2026-12-24.json": self.DAY})
         n = len(self.cat["modeles"]) - 1
         self.assertEqual((calls.count("prepare"), calls.count("job"), self.cards(calls), len(self.cards(calls, "jour"))), (0, 0, [], n))
-        self.assertEqual(set(self.cards(calls, "jour")), {"stella", "vega"})
+        self.assertEqual(set(self.cards(calls, "jour")), {"arcade1", "arcade2"})
         self.assertEqual([c for c in calls if isinstance(c, tuple) and c[0].startswith("voix/")],
                          [("voix/stt", 0), ("voix/voix", 0), ("voix/stt", 1), ("voix/voix", 1)])
         rows = self.written["decision-jour-index.json"]
@@ -509,12 +517,12 @@ class Watch(unittest.TestCase):
                             for m in self.cat["modeles"]}}
         self.assertEqual(self.run_watch(**{"decision-etat.json": done}), ([], []))
 
-    def test_a_run_measures_the_cpu_on_luna_then_the_cards_of_the_speech_nodes(self):
+    def test_a_run_measures_the_cpu_on_vega_then_the_cards_of_the_arcades(self):
         results, calls = self.run_watch()
         self.assertEqual(calls[0], "prepare")
         n = self.cat["veille"]["par_nuit"]
         self.assertEqual((calls.count("prepare"), calls.count("job"), len(self.cards(calls)), calls[-1]), (1, n, n, "notify"))
-        # The guests are back on luna before the speech models are paused, and
+        # The guests are back on vega before the speech models are paused, and
         # those are back before anybody is told.
         order = [c for c in calls if c in ("job", "notify") or isinstance(c, tuple) and c[0] != "carte" or c[:1] == ("carte",)]
         order = ["carte" if c[:1] == ("carte",) else c[0] if isinstance(c, tuple) else c for c in order]
@@ -522,15 +530,15 @@ class Watch(unittest.TestCase):
         self.assertEqual([c for c in calls if isinstance(c, tuple) and c[0].startswith("voix/")],
                          [("voix/stt", 0), ("voix/voix", 0), ("voix/stt", 1), ("voix/voix", 1)])
         # One model per node at a time: both cards work.
-        self.assertEqual(set(self.cards(calls)), {"stella", "vega"})
+        self.assertEqual(set(self.cards(calls)), {"arcade1", "arcade2"})
         state = self.written["decision-etat.json"]
-        self.assertTrue(all(m["carte"] == "ok" and m["carte_noeud"] in ("stella", "vega") for m in state["mesures"].values()))
+        self.assertTrue(all(m["carte"] == "ok" and m["carte_noeud"] in ("arcade1", "arcade2") for m in state["mesures"].values()))
         self.assertNotIn("pause", state)
         self.assertEqual(self.written["cartes-voix.json"], {})
         row = self.written["decision-index.json"][0]
-        self.assertEqual((row["noeud"], row["carte"]["usages"]["tout"]["ms_median"]), ("luna", 900))
-        self.assertIn(row["carte"]["noeud"], ("stella", "vega"))
-        self.assertIn(("back", ["robin"], ["ludorl82@stella.tptpt.in", "ludorl82@vega.tptpt.in"]), calls)
+        self.assertEqual((row["noeud"], row["carte"]["usages"]["tout"]["ms_median"]), ("vega", 900))
+        self.assertIn(row["carte"]["noeud"], ("arcade1", "arcade2"))
+        self.assertIn(("back", ["robin"], ["ludorl82@stella.tptpt.in", "ludorl82@luna.tptpt.in"]), calls)
         self.assertEqual((vd.failed(results), len(results)), ([], n))
         self.assertIn(f"{n} modèles", self.notes[0][0])
 
@@ -647,15 +655,38 @@ class Watch(unittest.TestCase):
 
     def test_a_guest_that_does_not_come_back_is_red(self):
         results, _ = self.run_watch(left=["robin"])
-        self.assertEqual(vd.failed(results), ["luna"])
+        self.assertEqual(vd.failed(results), ["vega"])
         self.assertIn("robin", results[-1]["erreur"])
         self.assertEqual(vd.line(results[0]), f"{self.cat['modeles'][0]['id']} : 5 justes sur 6, 0,9 s par décision ; carte : 5 justes, 900 ms")
 
-    def test_an_arcade_that_will_not_stop_is_red_and_nothing_runs(self):
+    def test_a_node_that_is_not_emptied_is_red_and_nothing_runs(self):
         def busy(target, log):
-            raise vd.Busy("une arcade ne s'est pas arrêtée")
+            raise vd.Busy("l'hôte n'a pas été vidé")
         results, calls = self.run_watch(prepare=busy)
-        self.assertEqual((calls, vd.failed(results)), (["notify"], ["luna"]))
+        self.assertEqual((calls, vd.failed(results)), (["notify"], ["vega"]))
+
+    def test_the_card_jobs_leave_an_arcade_in_game_mode_alone(self):
+        before = {"decision-etat.json": {"mesures": {vd.key(m, "v1.2.0", self.cat): {"statut": "ok"}
+                                                      for m in self.cat["modeles"][:2]}}}
+        _, calls = self.run_watch(playing={"arcade1"}, **before)
+        self.assertEqual(set(self.cards(calls)), {"arcade2"})
+        # Both in game mode: no card Job, and the house's speech is not paused.
+        _, calls = self.run_watch(playing={"arcade1", "arcade2"}, **before)
+        self.assertEqual(self.cards(calls), [])
+        self.assertEqual([c for c in calls if isinstance(c, tuple) and c[0].startswith("voix/")], [])
+
+    def test_a_card_job_evicted_by_a_game_is_owed_again(self):
+        m = self.cat["modeles"][0]
+        before = {"decision-etat.json": {"mesures": {vd.key(m, "v1.2.0", self.cat): {"statut": "ok"}}}}
+        playing = set()
+
+        def evicted(manifest, marker):               # the game starts while the Job runs
+            playing.add(manifest["spec"]["template"]["spec"]["nodeSelector"]["kubernetes.io/hostname"])
+            return None
+        _, calls = self.run_watch(playing=playing, job=evicted, **before)
+        self.assertEqual(len(self.cards(calls)), 1)
+        state = self.written.get("decision-etat.json") or before["decision-etat.json"]
+        self.assertNotIn("carte", state["mesures"][vd.key(m, "v1.2.0", self.cat)])
 
     def test_the_line_keeps_the_dot_of_a_model_name(self):
         r = {"modele": "kev-0.8b", "statut": "ok", "usages": {"tout": {"justes": 35, "cas": 53, "ms_median": 253}}}

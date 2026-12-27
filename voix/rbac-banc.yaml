@@ -1,6 +1,6 @@
 # The speech bench's watch (banc-modeles, ServiceAccount banc-veille) scales
-# the house's speech models to zero while it measures (the transcription on
-# stella, the voice on vega), then puts them back (banc-modeles/veille_voix.py,
+# the house's speech models to zero while it measures (the transcription and
+# the voice, on the arcades' cards), then puts them back (banc-modeles/veille_voix.py,
 # « pause » in stt-catalogue.json). The decision models' watch
 # (veille_decision.py, same ServiceAccount) borrows that pause for its card
 # Jobs on the same two cards since 2026-12-27. The Scale subresource of those two

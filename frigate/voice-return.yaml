@@ -1,0 +1,185 @@
+# Brings the voice back to an arcade's card after a relief on stella:
+# Kubernetes never moves a running pod to the node it prefers. The voice
+# (voix/deployment.yaml) prefers the RTX 3050 8 GB of arcade1 or arcade2 and
+# falls back on stella's card, next to Frigate and bge-m3, when game mode
+# evicts it (the taint jeu=actif:NoExecute, nixos-iac hosts/luna arcade-ctl).
+# Every 10 minutes: when the voice runs on stella and an arcade has been
+# Ready for 10 minutes, is out of game mode and does not hold the
+# transcription (voix/stt-deployment.yaml: the two do not fit on one card),
+# a rollout restart, once an hour at most (about two minutes on the relay's
+# relief, voix/relais.yaml).
+#
+# In this namespace and not in voix: every pod there is closed to the house
+# (voix/networkpolicy.yaml), the API server included. voix/rbac-return.yaml
+# lets this ServiceAccount in.
+#
+# It replaces return-to-luna (2026-12-25), which brought Frigate and bge-m3
+# back to luna: both are pinned to stella now. Argo CD does not prune, so the
+# old CronJob is kept below, suspended, until it is deleted by hand:
+#   kubectl -n frigate delete cronjob,configmap,role,rolebinding,sa return-to-luna
+#   kubectl -n bge-m3 delete role,rolebinding return-to-luna
+#   kubectl delete clusterrole,clusterrolebinding return-to-luna
+# then remove the tombstone at the end of this file. Left running, it would
+# restart Frigate and bge-m3 every hour: they are no longer on luna.
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: voice-return
+  namespace: frigate
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: voice-return
+rules:
+  - apiGroups: [""]
+    resources: ["nodes"]
+    resourceNames: ["arcade1", "arcade2"]
+    verbs: ["get"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: voice-return
+subjects:
+  - kind: ServiceAccount
+    name: voice-return
+    namespace: frigate
+roleRef:
+  kind: ClusterRole
+  name: voice-return
+  apiGroup: rbac.authorization.k8s.io
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: voice-return
+  namespace: frigate
+data:
+  voice_return.py: |
+    import datetime as dt, json, ssl, urllib.parse, urllib.request
+
+    HOMES = ["arcade1", "arcade2"]   # where the voice belongs
+    NAMESPACE, NAME = "voix", "voix"
+    VOICE, EARS = "app=voix", "app=stt"
+    GAME_TAINT = "jeu"
+    STABLE_S = 600     # an arcade must have been Ready this long: no bouncing
+    COOLDOWN_S = 3600  # one restart an hour at most, if the pod lands elsewhere again
+    SA = "/var/run/secrets/kubernetes.io/serviceaccount"
+    ANNOTATION = "kubectl.kubernetes.io/restartedAt"
+
+
+    def api(method, path, body=None):
+        with open(f"{SA}/token") as f:
+            headers = {"Authorization": f"Bearer {f.read()}"}
+        if body is not None:
+            headers["Content-Type"] = "application/strategic-merge-patch+json"
+        req = urllib.request.Request("https://kubernetes.default.svc" + path, method=method, headers=headers,
+                                     data=None if body is None else json.dumps(body).encode())
+        ctx = ssl.create_default_context(cafile=f"{SA}/ca.crt")
+        with urllib.request.urlopen(req, context=ctx, timeout=20) as r:
+            return json.load(r)
+
+
+    def age(stamp, now):
+        return (now - dt.datetime.fromisoformat(stamp.replace("Z", "+00:00"))).total_seconds()
+
+
+    def free(node, now):
+        """Ready for long enough, schedulable, and nobody plays on it."""
+        ready = next((c for c in node["status"]["conditions"] if c["type"] == "Ready"), None)
+        if not ready or ready["status"] != "True" or age(ready["lastTransitionTime"], now) < STABLE_S:
+            return False
+        if node["spec"].get("unschedulable"):
+            return False
+        return not any(t["key"] == GAME_TAINT for t in node["spec"].get("taints") or [])
+
+
+    def nodes_of(call, selector):
+        pods = call("GET", f"/api/v1/namespaces/{NAMESPACE}/pods?labelSelector={urllib.parse.quote(selector)}")["items"]
+        return [p["spec"]["nodeName"] for p in pods
+                if not p["metadata"].get("deletionTimestamp") and p["spec"].get("nodeName")]
+
+
+    def run(call, now):
+        """Restarts the voice when it runs away from the arcades and one of
+        them can take it; returns the arcade it found, or None."""
+        away = [n for n in nodes_of(call, VOICE) if n not in HOMES]
+        if not away:
+            print("the voice is on an arcade, or not running: nothing to do")
+            return None
+        ears = nodes_of(call, EARS)
+        home = next((h for h in HOMES if h not in ears and free(call("GET", f"/api/v1/nodes/{h}"), now)), None)
+        if not home:
+            print(f"the voice is on {away[0]}: no arcade is free for it")
+            return None
+        path = f"/apis/apps/v1/namespaces/{NAMESPACE}/deployments/{NAME}"
+        template = call("GET", path)["spec"]["template"]
+        last = (template["metadata"].get("annotations") or {}).get(ANNOTATION)
+        if last and age(last, now) < COOLDOWN_S:
+            print(f"the voice is on {away[0]}, restarted less than an hour ago: left there")
+            return None
+        # A rollout restart, not a pod deletion: Recreate keeps it to one pod.
+        call("PATCH", path, {"spec": {"template": {"metadata": {"annotations": {
+            ANNOTATION: now.isoformat(timespec="seconds")}}}}})
+        print(f"the voice was on {away[0]}: restarted, {home} is free for it")
+        return home
+
+
+    if __name__ == "__main__":
+        run(api, dt.datetime.now(dt.timezone.utc))
+---
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: voice-return
+  namespace: frigate
+spec:
+  schedule: "*/10 * * * *"
+  concurrencyPolicy: Forbid
+  successfulJobsHistoryLimit: 1
+  failedJobsHistoryLimit: 1
+  jobTemplate:
+    spec:
+      backoffLimit: 0
+      activeDeadlineSeconds: 120
+      template:
+        spec:
+          restartPolicy: Never
+          serviceAccountName: voice-return
+          containers:
+            - name: return
+              image: python:3.15-alpine
+              command: ["python3", "-u", "/scripts/voice_return.py"]
+              volumeMounts:
+                - { name: scripts, mountPath: /scripts }
+          volumes:
+            - name: scripts
+              configMap:
+                name: voice-return
+---
+# TOMBSTONE, see the header: the old job, suspended so that it cannot restart
+# Frigate and bge-m3 between the sync and its deletion by hand.
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: return-to-luna
+  namespace: frigate
+spec:
+  schedule: "*/10 * * * *"
+  suspend: true
+  concurrencyPolicy: Forbid
+  successfulJobsHistoryLimit: 1
+  failedJobsHistoryLimit: 1
+  jobTemplate:
+    spec:
+      backoffLimit: 0
+      activeDeadlineSeconds: 120
+      template:
+        spec:
+          restartPolicy: Never
+          serviceAccountName: return-to-luna
+          containers:
+            - name: return
+              image: python:3.15-alpine
+              command: ["python3", "-c", "print('return-to-luna is retired: delete this CronJob')"]

@@ -29,7 +29,7 @@ spec:
       ports:
         - { protocol: TCP, port: 443 }
 ---
-# The relay may ask the voice on vega.
+# The relay may ask the voice, wherever it runs.
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
@@ -44,7 +44,7 @@ spec:
       ports:
         - { protocol: TCP, port: 10200 }
 ---
-# And the ears on stella.
+# And the ears.
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:

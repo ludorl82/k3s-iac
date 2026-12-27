@@ -1,23 +1,26 @@
 # The decision models' watch: measures, at night, the decision models nobody
 # has measured yet (decision-catalogue.json, then what is new on Hugging
-# Face), two disposable Jobs per model: luna's CPU, then the RTX 3050 8 GB of
-# stella or vega. See README.md, « Decision models ».
+# Face), two disposable Jobs per model: vega's CPU, then the RTX 3050 8 GB of
+# an arcade (arcade1, arcade2). See README.md, « Decision models ».
 #
 # Apart from banc-veille on purpose: it does not touch bob. Before the first
-# CPU measurement it empties luna over SSH (nixos-iac hosts/luna,
-# decision-ctl): the arcades are shut down and the other guests move to stella
-# or vega; it brings those back when the CPU Jobs are done.
+# CPU measurement it empties vega over SSH (nixos-iac hosts/vega,
+# decision-ctl): its guests move to stella or luna; it brings those back when
+# the CPU Jobs are done. On luna until the cards were re-dealt: the arcades
+# stay on now, and the bench no longer shuts them down.
 # For the card Jobs it scales the house's speech models to zero and puts them
 # back (« pause » in stt-catalogue.json, voix/rbac-banc.yaml: the Role the
 # speech bench already uses, same ServiceAccount), and shares the two cards
 # with the speech bench through a lease in the bucket (cartes-voix.json).
+# An arcade someone plays on (the taint jeu) is left out; both, and the card
+# Jobs wait for another night.
 # Nothing new = nothing is touched, and it exits in a few seconds.
 #
 # suspend: true - scheduling owned by Cronicle (« Banc d'essai des modèles de
 # décision »): kubectl create job -n banc-modeles --from=cronjob/banc-decision.
 #
 # Secrets (see cronjob.yaml): banc-modeles-s3 for the state and the results,
-# banc-ssh for luna, stella and vega (the key bob already knows, forced there
+# banc-ssh for vega, stella and luna (the key bob already knows, forced there
 # to decision-ctl and decision-retour) and for the console (forced to
 # decision-jour: the set of the day),
 # banc-ntfy (optional) for the line on Ludo's phone.

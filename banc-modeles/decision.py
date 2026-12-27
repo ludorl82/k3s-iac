@@ -11,7 +11,7 @@ confidence means anything.
 
 On the card (measure_card), the same cases give the time of a decision with
 every layer in video memory. The watch gives it the card of a speech node
-(an RTX 3050 8 GB on stella or vega) with the house's speech models paused,
+(an RTX 3050 8 GB on arcade1 or arcade2) with the house's speech models paused,
 so it is normally empty; what is in use on it when the Job starts is counted
 all the same. The model goes there only when it fits whole in what is free,
 and a model that does not is a result (« ne_rentre_pas »), never a partial

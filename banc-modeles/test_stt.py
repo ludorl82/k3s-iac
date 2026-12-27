@@ -151,7 +151,7 @@ class Watch(unittest.TestCase):
 
     def test_the_job_of_a_found_model_carries_its_whole_entry(self):
         new = {"id": "hf-parole-1", "depot": "acme/Parole-1", "revision": "a" * 40, "adaptateur": "pipeline", "decouvert": True}
-        job = veille_voix.manifest(new, "cv-qc-v1", "vega", self.NOW)
+        job = veille_voix.manifest(new, "cv-qc-v1", "arcade2", self.NOW)
         box = job["spec"]["template"]["spec"]["containers"][0]
         env = {e["name"]: e["value"] for e in box["env"]}
         self.assertEqual(json.loads(env["VOIX_MODELE"])["depot"], "acme/Parole-1")
@@ -161,7 +161,7 @@ class Watch(unittest.TestCase):
         self.assertEqual(len(job["spec"]["template"]["spec"]["volumes"]), 2)       # no NAS unless asked
 
     def test_the_nas_is_mounted_only_when_asked_and_cleanup_takes_no_card(self):
-        job = veille_voix.manifest({"id": "menage", "revision": ""}, "", "vega", self.NOW, nas=True, mode="menage")
+        job = veille_voix.manifest({"id": "menage", "revision": ""}, "", "arcade2", self.NOW, nas=True, mode="menage")
         spec = job["spec"]["template"]["spec"]
         env = {e["name"]: e["value"] for e in spec["containers"][0]["env"]}
         self.assertEqual((env["VOIX_MODE"], env["NVIDIA_VISIBLE_DEVICES"]), ("menage", "void"))
@@ -177,7 +177,8 @@ class Run(unittest.TestCase):
     """One run of the watch, with the cluster and the bucket played."""
     NOW = dt.datetime(2026, 12, 24, tzinfo=dt.timezone.utc)
 
-    def watch(self, answers, state=None, plan_only=False, replicas=1, calls=None, elsewhere="luna", extra=None):
+    def watch(self, answers, state=None, plan_only=False, replicas=1, calls=None, elsewhere="stella", extra=None,
+              playing=()):
         files = {"voix-etat.json": state or {}, "voix-index.json": [], **(extra or {})}
         jobs, sent = [], []
         services = {name: {"spec": {"replicas": replicas}, "status": {"replicas": replicas}}
@@ -195,8 +196,11 @@ class Run(unittest.TestCase):
 
             @staticmethod
             def k8s(method, path, body=None):
-                if "/pods?" in path:             # where Frigate and bge-m3 run
-                    assert path.split("=", 1)[1] in ("app%3Dfrigate", "app%3Dbge-m3"), path
+                if path.startswith("/api/v1/nodes/"):    # game mode: the taint of an arcade
+                    node = path.rsplit("/", 1)[1]
+                    return {"spec": {"taints": [{"key": "jeu", "value": "actif", "effect": "NoExecute"}]
+                                     if node in playing else []}}
+                if "/pods?" in path:             # where a service with si_pod runs
                     return {"items": [{"spec": {"nodeName": elsewhere}}]}
                 start, namespace, kind, name, end = path.rsplit("/", 4)
                 assert (start, kind, end) == ("/apis/apps/v1/namespaces", "deployments", "scale"), path
@@ -242,13 +246,14 @@ class Run(unittest.TestCase):
 
     def test_the_speech_bench_only_runs_on_its_own_nodes(self):
         cat = veille_voix.catalogue()["veille"]
-        self.assertEqual(cat["noeuds_permis"], ["stella", "vega"])
+        self.assertEqual(cat["noeuds_permis"], ["arcade1", "arcade2"])
         self.assertIn(cat["noeud"], cat["noeuds_permis"])
         m = {"id": "x", "revision": ""}
         for node in cat["noeuds_permis"]:
             for script in ("stt", "tts"):
                 job = veille_voix.manifest(m, "cv-qc-v1", node, self.NOW, script=script)
                 self.assertEqual(job["spec"]["template"]["spec"]["nodeSelector"], {"kubernetes.io/hostname": node})
+                self.assertEqual([t["key"] for t in job["spec"]["template"]["spec"]["tolerations"]], ["dedicated"])
         with self.assertRaises(ValueError):
             veille_voix.manifest(m, "cv-qc-v1", "bob", self.NOW)
 
@@ -260,16 +265,15 @@ class Run(unittest.TestCase):
 
     def test_what_holds_the_speech_cards_steps_aside_for_a_measurement(self):
         cat = veille_voix.catalogue()
-        self.assertEqual({(t.get("noeud"), t.get("si_pod"), t["namespace"], t["deployment"]) for t in cat["veille"]["pause"]},
-                         {("stella", None, "voix", "stt"), ("vega", None, "voix", "voix"),
-                          (None, "app=frigate", "frigate", "frigate"), (None, "app=bge-m3", "bge-m3", "bge-m3")})
+        # The house's speech models, wherever they run. Frigate and bge-m3 are
+        # pinned to stella's card, which is not a speech node: not in the list.
+        self.assertEqual({(t.get("si_pod"), t["namespace"], t["deployment"]) for t in cat["veille"]["pause"]},
+                         {(None, "voix", "stt"), (None, "voix", "voix")})
         for t in cat["veille"]["pause"]:         # the Role that lets the watch scale it is in the same commit
             rbac = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", t["namespace"], "rbac-banc.yaml"), encoding="utf-8").read()
             self.assertIn(f'"{t["deployment"]}"', rbac.split("resourceNames:")[1].split("\n")[0])
-        everything = [(f"{t['namespace']}/{t['deployment']}", 0) for t in cat["veille"]["pause"]]
-        down = [d for d in everything if d[0].startswith("voix/")]   # Frigate and bge-m3 are on luna: left alone
+        down = [(f"{t['namespace']}/{t['deployment']}", 0) for t in cat["veille"]["pause"]]
         up = [(name, 1) for name, _ in down]
-        self.assertEqual({t["noeud"] for t in cat["veille"]["pause"] if "noeud" in t}, set(cat["veille"]["noeuds_permis"]))
         ok = {"modele": cat["modeles"][0]["id"], "statut": "ok", "wer": 0.07, "delai_median_s": 0.1, "vram_pic_mio": 1024}
         calls = []
         _, files, _, _ = self.watch([dict(ok), dict(ok)], calls=calls)
@@ -279,12 +283,47 @@ class Run(unittest.TestCase):
         with self.assertRaises(OSError):
             self.watch([OSError("api")], calls=calls)
         self.assertEqual(calls, down + ["job"] + up)
-        calls = []                                   # back on a speech node: they hold its card, they go too
-        self.watch([dict(ok), dict(ok)], calls=calls, elsewhere="vega")
-        self.assertEqual(calls, everything + ["job", "job"] + [(name, 1) for name, _ in everything])
+        # A service with si_pod steps aside only when a pod of it is on a speech node.
+        tenant = {"si_pod": "app=frigate", "namespace": "frigate", "deployment": "frigate"}
+        watch = {**cat["veille"], "pause": [tenant]}
+
+        class V:
+            k8s = staticmethod(lambda method, path, body=None: {"items": [{"spec": {"nodeName": "arcade2"}}]})
+        self.assertTrue(veille_voix.holds_a_speech_card(V, watch, tenant))
+        V.k8s = staticmethod(lambda method, path, body=None: {"items": [{"spec": {"nodeName": "stella"}}]})
+        self.assertFalse(veille_voix.holds_a_speech_card(V, watch, tenant))
         calls = []                                   # stopped by someone else: left alone
         self.watch([dict(ok), dict(ok)], replicas=0, calls=calls)
         self.assertEqual(calls, ["job", "job"])
+
+    def test_an_arcade_in_game_mode_is_left_alone(self):
+        cat = veille_voix.catalogue()
+        first, other = cat["veille"]["noeud"], next(n for n in cat["veille"]["noeuds_permis"] if n != cat["veille"]["noeud"])
+        ok = {"modele": cat["modeles"][0]["id"], "statut": "ok", "wer": 0.07, "delai_median_s": 0.1, "vram_pic_mio": 1024}
+        node_of = lambda job: job["spec"]["template"]["spec"]["nodeSelector"]["kubernetes.io/hostname"]
+        _, _, jobs, _ = self.watch([dict(ok), dict(ok)])
+        self.assertEqual({node_of(j) for j in jobs}, {first})
+        _, files, jobs, _ = self.watch([dict(ok), dict(ok)], playing={first})      # the other arcade's card
+        self.assertEqual({node_of(j) for j in jobs}, {other})
+        self.assertEqual({m["noeud"] for m in files["voix-etat.json"]["mesures"].values()}, {other})
+        calls = []                                   # both: nothing measured, nothing paused, nobody told
+        results, files, jobs, sent = self.watch([], playing={first, other}, calls=calls)
+        self.assertEqual((results, jobs, sent, calls), ([], [], [], []))
+        self.assertNotIn("mesures", files["voix-etat.json"])
+
+    def test_a_job_evicted_by_a_game_is_not_a_measurement(self):
+        cat = veille_voix.catalogue()
+        playing, calls = set(), []
+        gone = {"modele": cat["modeles"][0]["id"], "statut": "echec", "erreur": "aucun résultat dans le journal"}
+
+        class Starts(list):                          # the game starts while the first Job runs
+            def pop(self, i):
+                playing.add(cat["veille"]["noeud"])
+                return list.pop(self, i)
+        results, files, jobs, sent = self.watch(Starts([None, dict(gone)]), playing=playing, calls=calls)
+        self.assertEqual((results, len(jobs), sent), ([], 1, []))
+        self.assertNotIn("mesures", files["voix-etat.json"])          # asked again another night
+        self.assertEqual(calls[-2:], [("voix/stt", 1), ("voix/voix", 1)])  # and the house's speech is back
 
     def test_a_run_that_died_paused_is_repaired_by_the_next(self):
         cat = veille_voix.catalogue()
@@ -349,6 +388,10 @@ class Run(unittest.TestCase):
         self.assertEqual([(r["carte_go"], r["wer"]) for r in public["mesures"]], [(6, 0.06), (8, 0.0696)])
         self.assertEqual((public["schema"], public["genere"], public["jeux"]), (1, "now", ["cv-qc-v1"]))
         self.assertNotIn("vega", json.dumps(public))
+        # The same cards on the arcades since the re-deal; another node, never.
+        arcade = veille_voix.public_file([{**self.ROW, "carte_mio": 8192, "noeud": "arcade1"}], cat, "now")
+        self.assertEqual([r["carte_go"] for r in arcade["mesures"]], [8])
+        self.assertEqual(veille_voix.public_file([{**self.ROW, "noeud": "bob"}], cat, "now")["mesures"], [])
 
     def test_publishing_uploads_then_reads_back(self):
         cat, sent = veille_voix.catalogue(), []

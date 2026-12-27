@@ -10,15 +10,18 @@ llama.cpp and the current questions: those of decision-catalogue.json first,
 then one found on Hugging Face. Two Jobs per model (decision.py inside), in
 two phases:
 
-1. The CPU's, on luna. Before the first one, luna is emptied (nixos-iac
-   hosts/luna, decision-ctl « preparer »): the arcades are shut down and
-   every other guest moves to stella or vega, so a 30 GB model has the RAM
-   and the times mean something. After the last one the guests that were
-   moved come back to luna (nixos-iac modules/decision-retour.nix,
-   « ramener » on stella and vega); the arcades stay off, they start on
-   demand. No new model = luna is not touched.
-2. The card's, on the RTX 3050 8 GB of stella and vega (« carte » in the
-   catalogue), one model per node at a time. Those cards hold the house's
+1. The CPU's, on vega (on luna until the cards were re-dealt: the same Xeon
+   W-2135, so the figures compare; luna's arcades stay on now and hold the
+   house's speech models). Before the first one, vega is emptied (nixos-iac
+   hosts/vega, decision-ctl « preparer »): every guest moves to stella or
+   luna, so a 30 GB model has the RAM and the times mean something. After
+   the last one the guests that were moved come back to vega (nixos-iac
+   modules/decision-retour.nix, « ramener » on stella and luna). No new
+   model = vega is not touched.
+2. The card's, on the RTX 3050 8 GB of the arcades (« carte » in the
+   catalogue), one model per node at a time; an arcade someone plays on is
+   left out (game mode, veille_voix.in_game), and a Job a game evicts is
+   not counted. Those cards hold the house's
    speech models: they are scaled to zero for the measurements and put back
    after, with the speech bench's own pause (veille_voix.py, « pause » in
    stt-catalogue.json), so the card is the model's alone. A lease in the
@@ -26,7 +29,9 @@ two phases:
    once: this one waits for the other, then gives up for the night. Every
    model whose CPU measurement is there and that these cards have not seen
    is owed its card Job: tonight's, those of a night without the CUDA
-   image, and those measured on luna's card before 2026-12-27.
+   image, and those measured on luna's card before 2026-12-27. What stella
+   and vega measured while they held these same cards stands
+   (« carte.noeuds_avant »).
 
 The set of the day (« jour » in the catalogue): besides the fixed cases, the
 watch reads decision-jour/<day>.json in the bucket and asks its cases of
@@ -123,9 +128,10 @@ def card_owed(cat, state, version):
     """Models whose CPU measurement is there, with this engine and these
     questions, and that the cards have not seen: the catalogue's, and the
     discovered ones, which only the state remembers. A card measurement
-    without its node is luna's (before 2026-12-27): asked again here."""
+    without its node is luna's (before 2026-12-27): asked again here. One
+    from a node that held the same cards before (« noeuds_avant ») stands."""
     suffix = f"|{version}|q{cat['questions']['version']}"
-    nodes = cat["veille"]["carte"]["noeuds"]
+    nodes = cat["veille"]["carte"]["noeuds"] + cat["veille"]["carte"].get("noeuds_avant", [])
     owed = []
     for k, m in state.get("mesures", {}).items():
         if k.endswith(suffix) and m.get("statut") == "ok" and ("carte" not in m or m.get("carte_noeud") not in nodes):
@@ -179,6 +185,8 @@ def manifest(model, version, cat, now, nas=False, card=None, day=None):
                            "resources": {"requests": {"cpu": "1" if card else str(watch["fils"]), "memory": "2Gi"}}}]}
     if card:
         pod["runtimeClassName"] = "nvidia-cdi"                # frigate/runtimeclass.yaml
+        # The arcades are reserved (dedicated=voix); the game-mode taint (jeu) is never tolerated.
+        pod["tolerations"] = [{"key": "dedicated", "operator": "Equal", "value": "voix", "effect": "NoSchedule"}]
     return {"apiVersion": "batch/v1", "kind": "Job",
             "metadata": {"name": f"decision-{now:%m%d}-{digest}", "namespace": "banc-modeles",
                          "labels": {"app": "banc-modeles", "banc/mode": mode}},
@@ -187,7 +195,8 @@ def manifest(model, version, cat, now, nas=False, card=None, day=None):
 
 
 class Busy(RuntimeError):
-    """An arcade would not stop: the node is left alone tonight."""
+    """decision-ctl would not empty the node (code 3: a guest Ludo started
+    by hand runs there): it is left alone tonight."""
 
 
 def named(output, label):
@@ -209,7 +218,7 @@ def prepare(target, log, run=subprocess.run):
     p = ssh(target, ["preparer"], run, 2400)
     log(f"decision, {target} preparer (code {p.returncode}): {p.stdout.strip()} {p.stderr.strip()}")
     if p.returncode == 3:
-        raise Busy("une arcade ne s'est pas arrêtée")
+        raise Busy("l'hôte n'a pas été vidé : une VM y roule à la demande de Ludo")
     if p.returncode != 0:
         raise RuntimeError(f"ssh {target} preparer : code {p.returncode}")
     return named(p.stdout, "domaines"), named(p.stdout, "deplaces")
@@ -315,7 +324,8 @@ def daily_models(cat, state, version, day):
     """The catalogue's models the set of the day is still owed to: those
     these cards measured whole on the fixed cases (a model that does not fit
     is not asked every night), less those already asked this set."""
-    nodes, done = cat["veille"]["carte"]["noeuds"], state.get("jour", {}).get(day["date"], {})
+    on_card, done = cat["veille"]["carte"], state.get("jour", {}).get(day["date"], {})
+    nodes = on_card["noeuds"] + on_card.get("noeuds_avant", [])
     measured = state.get("mesures", {})
     return [m for m in cat["modeles"]
             if (measured.get(key(m, version, cat)) or {}).get("carte") == "ok"
@@ -446,14 +456,17 @@ def run(v):
         # Before the pause: is there anything for the cards at all? The fixed
         # cases first; the set of the day is asked of what they left measured.
         if owed or (day and daily_models(cat, state, version, day)):
-            if not wait_for_cards(v, speech, on_card["attente_minutes"]):
+            nodes = veille_voix.free_nodes(v, on_card["noeuds"])
+            if not nodes:
+                v.log("decision: someone plays on every card node: the card Jobs wait for another night")
+            elif not wait_for_cards(v, speech, on_card["attente_minutes"]):
                 v.log("decision: the cards are still held by the speech bench: the card Jobs wait for another night")
             else:
                 with cards(v, speech, state):
                     if owed:
-                        card_phase(v, cat, version, owed, state, index, results, nas, nothing)
+                        card_phase(v, cat, version, owed, state, index, results, nas, nothing, nodes)
                     if day:
-                        asked = daily_phase(v, cat, version, day, state, nas, nothing)
+                        asked = daily_phase(v, cat, version, day, state, nas, nothing, nodes)
     if results:
         count = len([r for r in results if "source" in r])        # not luna's row, nor the set's
         v.notify(f"Banc de décision : {count} modèle{'s' if count > 1 else ''}",
@@ -513,12 +526,25 @@ def cards(v, speech, state):
             veille_voix.release(v)
 
 
-def card_phase(v, cat, version, owed, state, index, results, nas, nothing):
-    """The card Jobs of the fixed cases, on the speech nodes' cards. The
-    card's figures go on the row the CPU wrote: one row a model, an engine
-    and a set of questions. Adds to `results` the rows that were not there."""
+def evicted(v, node, result):
+    """A card Job that gave no good result on a node where someone plays now:
+    game mode evicted it (the speech nodes are the arcades). That says nothing
+    about the model: not written down, owed again another night."""
+    if (result or {}).get("statut") == "ok" or not veille_voix.in_game(v, node):
+        return False
+    v.log(f"decision: a game started on {node}: its card Job is not counted")
+    return True
+
+
+def card_phase(v, cat, version, owed, state, index, results, nas, nothing, nodes):
+    """The card Jobs of the fixed cases, on the speech nodes' cards nobody
+    plays on (`nodes`). The card's figures go on the row the CPU wrote: one
+    row a model, an engine and a set of questions. Adds to `results` the rows
+    that were not there."""
     job = lambda m, node: v.run_job_raw(manifest(m, version, cat, v.NOW, nas, card=node), "DECISION-RESULTAT ")
-    for m, node, c in card_jobs(v, owed, cat["veille"]["carte"]["noeuds"], job):
+    for m, node, c in card_jobs(v, owed, nodes, job):
+        if evicted(v, node, c):
+            continue
         c = c or dict(nothing)
         c.update(date=v.NOW.isoformat(timespec="seconds"), noeud=node)
         row = next((x for x in reversed(index) if (x.get("modele"), x.get("source"), x.get("version"), x.get("questions"))
@@ -544,7 +570,7 @@ def daily_line(r):
     return f"{r['modele']} : {all_['justes']} justes sur {all_['cas']}, {all_['ms_median']} ms"
 
 
-def daily_phase(v, cat, version, day, state, nas, nothing):
+def daily_phase(v, cat, version, day, state, nas, nothing, nodes):
     """The set of the day, asked of every model it is owed to, on the cards
     the watch already holds. One row a model and a day in
     decision-jour-index.json, apart from the fixed cases' index; the state
@@ -554,7 +580,9 @@ def daily_phase(v, cat, version, day, state, nas, nothing):
         return []
     index, rows = v.s3_read("decision-jour-index.json", []), []
     job = lambda m, node: v.run_job_raw(manifest(m, version, cat, v.NOW, nas, card=node, day=day), "DECISION-RESULTAT ")
-    for m, node, r in card_jobs(v, models, cat["veille"]["carte"]["noeuds"], job):
+    for m, node, r in card_jobs(v, models, nodes, job):
+        if evicted(v, node, r):
+            continue
         r = r or dict(nothing)
         r.update(modele=m["id"], source=m["source"], jour=day["date"], jeu=day["source"], version=version, noeud=node,
                  date=v.NOW.isoformat(timespec="seconds"))

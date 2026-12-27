@@ -2,7 +2,25 @@
 
 Two services: the voice (below) and the [transcription](#transcription).
 
-Qwen3-TTS 0.6B on vega's card, for Home Assistant, over the
+**Where they run.** On the RTX 3050 8 GB of the arcades (`arcade1`,
+`arcade2`: luna's gaming guests, k3s nodes that stay on), one service a card:
+together they take 7.9 GB, a card has 8. An arcade someone plays on is in
+**game mode** (taint `jeu=actif:NoExecute`, nixos-iac `hosts/luna`,
+`arcade-ctl`) and evicts its pods:
+
+| Who plays | The transcription | The voice |
+|---|---|---|
+| nobody | one arcade | the other arcade |
+| one arcade | the other arcade (it outranks the voice there) | stella's RTX 3060 Laptop, next to Frigate and bge-m3 |
+| both | nowhere: the relay asks Google | stella |
+
+A move takes about two minutes, during which [the relay](#the-relay) asks
+Google. `frigate/voice-return.yaml` brings the voice back from stella once an
+arcade is free. The figures below were measured where each service ran then
+(vega's RTX 3050 for the voice, stella's RTX 3060 Laptop for the
+transcription); the paths under `/var/lib` are on whichever node runs the pod.
+
+Qwen3-TTS 0.6B, for Home Assistant, over the
 [Wyoming protocol](https://github.com/OHF-Voice/wyoming). Chosen by ear by Ludo
 on 2026-12-23 among three engines measured by the bench (`banc-modeles/`).
 
@@ -27,7 +45,7 @@ a second caller waits for the end of the sentence being said.
 
 - `serveur.py`: the server. Its log has times, never the text.
 - `preparer.py`: the model and the default voice, at pinned revisions, into
-  `/var/lib/voix` on vega.
+  `/var/lib/voix` on the node.
 - `requirements.txt`: every library added to the PyTorch image. Moved by hand
   with the image, after a try on a card (Renovate leaves this image alone here).
 - `relais.py`, `relais.yaml`, `requirements-relais.txt`: the relay, below.
@@ -47,8 +65,8 @@ into git.
 
 A pipeline of Home Assistant has one engine to speak and one to listen, and no
 second choice. So Home Assistant dials `relais` (`relais.py`, on worker2, no
-card), which asks the voice on vega and the ears on stella and, when they do
-not answer, Google Cloud.
+card), which asks the voice and the ears wherever they run (their Services) and,
+when they do not answer, Google Cloud.
 
 | | The house is out when | Then Google |
 |---|---|---|
@@ -78,24 +96,24 @@ against a local server.
 ## Home Assistant
 
 Settings, Devices and services, Wyoming: host `worker2.tptpt.in`, port `10200`
-(the relay). `172.16.10.97` (vega), same port, is the voice alone, without
-relief: the way back if the relay is the one in trouble. Then the voice of an
+(the relay). The node the voice runs on (`kubectl -n voix get pod -o wide`),
+same port, is the voice alone, without relief: the way back if the relay is
+the one in trouble. Then the voice of an
 Assist pipeline.
 
-By address, not by name, for the way back: `vega.tptpt.in` and
-`stella.tptpt.in` also have an IPv6 address, where these ports do not answer,
+By address, not by name, for the way back: `stella.tptpt.in` also has an
+IPv6 address, where these ports do not answer,
 and Home Assistant waits on it until the entry times out (measured from
 automatron on 2026-12-24: 6 s without an answer). `worker2.tptpt.in` has one
 too, but it refuses at once and Home Assistant goes on to IPv4.
 
 An entry is moved without a restart: its menu, Reconfigure. With an entry
-that still dials vega or stella, a card that is off is not relieved: Bob
+that still dials a node, a card that is off or in game mode is not relieved: Bob
 listens without end.
 
 ## Transcription
 
-Cohere Transcribe 2 (2B parameters, Apache 2.0, not gated) on stella's card,
-for Home Assistant, over Wyoming. Picked from the speech bench
+Cohere Transcribe 2 (2B parameters, Apache 2.0, not gated), for Home Assistant, over Wyoming. Picked from the speech bench
 (`banc-modeles/`): the fewest word errors on Quebec French.
 
 Measured on stella (RTX 3060 Laptop) on 2026-12-24, through this server, from
@@ -112,7 +130,7 @@ The household's own recordings do not exist yet (backlog, « Bancs de la voix »
 
 - `stt_serveur.py`: the server. Its log has durations, never the text.
 - `stt_preparer.py`: the model at a pinned revision into `/var/lib/stt` on
-  stella, from the NAS copy (`/modeles/voix`), from Hugging Face without it.
+  the node, from the NAS copy (`/modeles/voix`), from Hugging Face without it.
 - `stt_requirements.txt`: every library added to the PyTorch image.
 - `test_stt_serveur.py`.
 
@@ -123,7 +141,7 @@ sentence gave the start of it, or an invented few words (« Merci. », « Cette
 étoile d'or. »).
 
 **Home Assistant.** Settings, Devices and services, Wyoming: host
-`worker2.tptpt.in`, port `10300` ([the relay](#the-relay)). `172.16.10.98`
-(stella), same port, is the ears alone, without relief
+`worker2.tptpt.in`, port `10300` ([the relay](#the-relay)). The node the pod
+runs on, same port, is the ears alone, without relief
 ([by address](#home-assistant)). Then the speech-to-text of an
 Assist pipeline.
