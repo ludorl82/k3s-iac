@@ -8,7 +8,7 @@
 #
 #   kubectl create ns mots-eveil-essai-public
 #   kubectl apply -f mots-eveil/public/essai-job.yaml
-#   ... read the log, then: ssh bob ls /var/lib/mots-eveil/public-essai/modeles/*/*
+#   ... read the log, then: ssh bob ls /var/lib/mots-eveil/public-essai4/modeles/*/*
 #   kubectl delete ns mots-eveil-essai-public          # the cleanup
 #
 # To change the code version: change EVEIL_DEPOT_COMMIT (never "main").
@@ -62,10 +62,10 @@ spec:
               exec "$VENV/bin/python" -u "$REPO/entraineur/entrainer.py"
           env:
             # The commit of the mots-eveil repo (head of main, MIT).
-            - { name: EVEIL_DEPOT_COMMIT, value: 09314f849d00e1d14490d77a705e8cb237f365d1 }
+            - { name: EVEIL_DEPOT_COMMIT, value: bc06e25af13caa54c2c6259254c3749271961a6e }
             - { name: EVEIL_MWW_COMMIT, value: 4665173cd35f1cff9a61e06fc427f124766c488e }
             - { name: EVEIL_MOT, value: cumulus }
-            - { name: EVEIL_DONNEES, value: /cache/public-essai }
+            - { name: EVEIL_DONNEES, value: /cache/public-essai4 }
             - { name: EVEIL_CACHE, value: /cache }
             - { name: EVEIL_TF_MEMOIRE_MIO, value: "3000" }
             - { name: NVIDIA_VISIBLE_DEVICES, value: all }
