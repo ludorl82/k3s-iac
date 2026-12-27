@@ -13,7 +13,6 @@ resources:
   - networkpolicy.yaml
   - relais.yaml
   - rbac-banc.yaml
-  - rbac-return.yaml
 
 configMapGenerator:
   - name: voix-scripts
