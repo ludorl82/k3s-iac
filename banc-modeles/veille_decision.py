@@ -29,9 +29,12 @@ two phases:
    image, and those measured on luna's card before 2026-12-27.
 
 The set of the day (« jour » in the catalogue): besides the fixed cases, the
-watch reads decision-jour/<day>.json in the bucket, cases somebody or
-something else wrote that day, and asks them of every catalogue model these
-cards measured, in the same pause. Kept apart (decision-jour-index.json): a
+watch reads decision-jour/<day>.json in the bucket and asks its cases of
+every catalogue model these cards measured, in the same pause. It first goes
+for the newest set on the console (« jour.ssh »: nixos-iac
+scripts/decision-jour.py, a forced command of the bench's key, which gives
+the night's last verdicts as cases) and puts it in the bucket under its day;
+a file somebody put there by hand for that day is left as it is. Kept apart (decision-jour-index.json): a
 new set never makes the fixed cases be asked again.
 
 State in the bench's bucket: decision-etat.json (what was tried) and
@@ -193,8 +196,8 @@ def named(output, label):
     return line.split(":", 1)[1].split()
 
 
-def ssh(target, command, run, timeout):
-    return run(["ssh", "-i", "/etc/banc-ssh/id_ed25519", "-o", "BatchMode=yes",
+def ssh(target, command, run, timeout, port=22):
+    return run(["ssh", "-i", "/etc/banc-ssh/id_ed25519", "-p", str(port), "-o", "BatchMode=yes",
                 "-o", "UserKnownHostsFile=/etc/banc-hotes/known_hosts", "-o", "StrictHostKeyChecking=yes",
                 "-o", "ConnectTimeout=15", "-o", "ServerAliveInterval=30", target, *command],
                capture_output=True, text=True, timeout=timeout)
@@ -232,6 +235,38 @@ def bring_back(moved, peers, log, run=subprocess.run):
         if p is None or p.returncode != 0:
             left.append(vm)
     return left
+
+
+DAY = re.compile(r"^\d{4}-\d{2}-\d{2}$")
+DAY_MARK = "DECISION-JOUR "
+
+
+def fetch_daily(v, cat, run=subprocess.run):
+    """Asks the console for the newest set of the day and puts it in the
+    bucket under its day, unless that day's file is already there (a set is
+    asked once; one put by hand wins). Returns the day, or None when the
+    console has nothing. Raises when it cannot be asked or answers something
+    else than a set: a producer that broke must not look like a quiet day."""
+    rules = cat["veille"]["jour"]
+    where = rules["ssh"]
+    p = ssh(where["cible"], [], run, 120, where.get("port", 22))
+    marked = [l for l in p.stdout.splitlines() if l.startswith(DAY_MARK)]
+    if p.returncode != 0 or len(marked) != 1:
+        raise RuntimeError(f"ssh {where['cible']} : code {p.returncode}, {len(marked)} ligne(s) {DAY_MARK.strip()} {p.stderr.strip()[:200]}".rstrip())
+    day = json.loads(marked[0][len(DAY_MARK):])
+    if not isinstance(day, dict) or not isinstance(day.get("cas"), list):
+        raise RuntimeError("le jeu du jour n'est pas un objet avec ses « cas »")
+    date = day.get("date")
+    if not day["cas"] or date is None:
+        v.log("decision, set of the day: the console has none")
+        return None
+    if not isinstance(date, str) or not DAY.match(date):
+        raise RuntimeError(f"date du jeu refusée : {str(date)[:40]!r}")
+    name = f"{rules['prefixe']}{date}.json"
+    if v.s3_read(name, None) is None:
+        v.s3_write(name, {"source": str(day.get("source", ""))[:80], "cas": day["cas"]})
+        v.log(f"decision, set of {date}: {len(day['cas'])} case(s) from the console, now in the bucket")
+    return date
 
 
 def daily_cases(cat, raw):
@@ -382,6 +417,13 @@ def run(v):
         v.log(f"decision, planned: {m['id']} ({m['source']}, llama.cpp {version})")
     for m in (card_owed(cat, state, version) if on_card else []):
         v.log(f"decision, owed its card Job: {m['id']} ({m['source']}, llama.cpp {version})")
+    trouble = []
+    if on_card and (watch.get("jour") or {}).get("ssh") and not v.PLAN_ONLY:
+        try:
+            fetch_daily(v, cat)
+        except Exception as e:           # red, and the bench goes on with what the bucket holds
+            v.log(f"decision, set of the day: not fetched: {e!r}")
+            trouble = [{"modele": "jeu du jour", "statut": "echec", "erreur": f"non récupéré : {e}"[:300]}]
     day = daily_set(v, cat, state) if on_card and watch.get("jour") else None
     if day:
         v.log(f"decision, set of {day['date']} ({day['cas']} cases, {day['source'] or 'no source named'}): "
@@ -392,9 +434,9 @@ def run(v):
         veille_voix.resume(v, speech, state, STATE)     # a run that died while the speech models were paused
     if not todo and not (on_card and card_owed(cat, state, version)) and not (day and daily_models(cat, state, version, day)):
         v.log(f"decision: nothing new: {watch['noeud']} and the cards are not touched")
-        return []
+        return trouble
     nas = bool(archive()) and v.nas_answers()
-    index, results = v.s3_read("decision-index.json", []), []
+    index, results = v.s3_read("decision-index.json", []), list(trouble)
     nothing = {"statut": "echec", "erreur": "aucun résultat dans le journal"}
     if todo:
         results += cpu_phase(v, cat, version, todo, state, index, nas, nothing)
@@ -413,7 +455,7 @@ def run(v):
                     if day:
                         asked = daily_phase(v, cat, version, day, state, nas, nothing)
     if results:
-        count = len([r for r in results if r.get("modele") != watch["noeud"]])
+        count = len([r for r in results if "source" in r])        # not luna's row, nor the set's
         v.notify(f"Banc de décision : {count} modèle{'s' if count > 1 else ''}",
                  "\n".join(line(r) for r in results))
     if asked:
@@ -534,7 +576,8 @@ def failed(results):
     does not fit is a result), a node that could not be prepared, or a
     guest that did not come back. Cards the speech bench held all night
     are not: the card Jobs stay owed. A Job of the set of the day that
-    fails is red too; a day without a set is not. A
+    fails is red too, and so is a console that could not be asked for the
+    set; a day without a set is not. A
     model found on Hugging Face that does not load is a result."""
     return [r["modele"] for r in results
             if (r.get("statut") == "echec" or r.get("archive_erreur") or (r.get("carte") or {}).get("statut") == "echec")

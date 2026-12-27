@@ -18,7 +18,8 @@
 #
 # Secrets (see cronjob.yaml): banc-modeles-s3 for the state and the results,
 # banc-ssh for luna, stella and vega (the key bob already knows, forced there
-# to decision-ctl and decision-retour),
+# to decision-ctl and decision-retour) and for the console (forced to
+# decision-jour: the set of the day),
 # banc-ntfy (optional) for the line on Ludo's phone.
 apiVersion: batch/v1
 kind: CronJob

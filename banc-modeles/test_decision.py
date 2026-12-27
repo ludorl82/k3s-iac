@@ -347,8 +347,10 @@ class Watch(unittest.TestCase):
             nas_answers=lambda: True, notify=lambda *a: (calls.append("notify"), notes.append(a))[0],
             s3_read=lambda k, d: json.loads(json.dumps(files.get(k, d))), s3_write=write)
         back = lambda moved, peers, log: (calls.append(("back", moved, peers)), over.get("left", []))[1]
+        fetch = over.get("fetch", lambda v, cat: None)            # the console has no set, unless a test says so
         with mock.patch.object(vd, "prepare", over.get("prepare", lambda t, log: (calls.append("prepare"), ([], ["robin"]))[1])), \
-                mock.patch.object(vd, "bring_back", back), mock.patch.object(vd.time, "sleep", lambda s: None):
+                mock.patch.object(vd, "bring_back", back), mock.patch.object(vd.time, "sleep", lambda s: None), \
+                mock.patch.object(vd, "fetch_daily", fetch):
             try:
                 return vd.run(v), calls
             except RuntimeError as e:
@@ -442,6 +444,59 @@ class Watch(unittest.TestCase):
         results, _ = self.run_watch(job=lambda job, marker: None, **files)
         self.assertEqual(vd.failed(results), [m["id"] for m in self.cat["modeles"]])
         self.assertEqual(self.run_watch(plan_only=True, **files), ([], []))
+
+    def console(self, stdout, code=0, files=None):
+        """fetch_daily against a played console and bucket: (the day or the error, what was written, the ssh command)."""
+        written, seen = {}, []
+        def run(cmd, **k):
+            seen.append(cmd)
+            return types.SimpleNamespace(returncode=code, stdout=stdout, stderr="")
+        v = types.SimpleNamespace(NOW=NOW, log=lambda m: None, s3_read=lambda k, d: (files or {}).get(k, d),
+                                  s3_write=lambda k, o: written.__setitem__(k, o))
+        try:
+            return vd.fetch_daily(v, self.cat, run), written, seen[0]
+        except (RuntimeError, ValueError) as e:
+            return e, written, seen[0]
+
+    def test_the_set_of_the_day_is_fetched_from_the_console_into_the_bucket(self):
+        line = "DECISION-JOUR " + json.dumps({**self.DAY, "date": "2026-12-23", "source": "verdicts de la nuit (session A)"})
+        day, written, cmd = self.console("motd\n" + line + "\n")
+        self.assertEqual((day, list(written)), ("2026-12-23", ["decision-jour/2026-12-23.json"]))
+        self.assertEqual(written["decision-jour/2026-12-23.json"], {"source": "verdicts de la nuit (session A)", "cas": self.DAY["cas"]})
+        # The console container's sshd, its pinned key, and no command of ours: the key is forced.
+        self.assertEqual((cmd[cmd.index("-p") + 1], cmd[-1]), ("2222", "ludorl82@coquille.tptpt.in"))
+        self.assertIn("StrictHostKeyChecking=yes", cmd)
+        hosts = open(os.path.join(os.path.dirname(os.path.abspath(vd.__file__)), "known-hosts.yaml"), encoding="utf-8").read()
+        self.assertIn("    [coquille.tptpt.in]:2222 ssh-ed25519 ", hosts)
+        # That day's file is already there (asked once; one put by hand wins): not written again.
+        self.assertEqual(self.console(line, files={"decision-jour/2026-12-23.json": {"cas": []}})[:2], ("2026-12-23", {}))
+        # A night without verdicts is a quiet day, not a failure.
+        self.assertEqual(self.console('DECISION-JOUR {"date": null, "source": "x", "cas": []}')[:2], (None, {}))
+        # Anything else is: a console that refuses, no line, two lines, junk, a day that is not a day.
+        for out, code in ((line, 255), ("", 0), (line + "\n" + line, 0), ("DECISION-JOUR [1]", 0), ("DECISION-JOUR {oops", 0),
+                          ('DECISION-JOUR {"date": "../../etat", "cas": [{}]}', 0)):
+            error, written, _ = self.console(out, code)
+            self.assertIsInstance(error, (RuntimeError, ValueError), out)
+            self.assertEqual(written, {})
+
+    def test_a_console_that_cannot_be_asked_is_red_and_the_bench_goes_on(self):
+        def down(v, cat):
+            raise RuntimeError("ssh ludorl82@coquille.tptpt.in : code 255")
+        results, calls = self.run_watch(fetch=down, **{"decision-etat.json": self.all_measured()})
+        self.assertEqual((calls, vd.failed(results)), ([], ["jeu du jour"]))                # nothing else to do: only that
+        results, calls = self.run_watch(fetch=down)
+        n = self.cat["veille"]["par_nuit"]
+        self.assertEqual((calls.count("job"), len(self.cards(calls)), vd.failed(results)), (n, n, ["jeu du jour"]))
+        self.assertIn(f"{n} modèles", self.notes[0][0])
+        # The plan asks nobody.
+        self.assertEqual(self.run_watch(fetch=down, plan_only=True), ([], []))
+
+    def test_what_the_console_gave_is_asked_the_same_night(self):
+        def fetch(v, cat):
+            v.s3_write("decision-jour/2026-12-23.json", self.DAY)
+        _, calls = self.run_watch(fetch=fetch, **{"decision-etat.json": self.all_measured()})
+        self.assertEqual(len(self.cards(calls, "jour")), len(self.cat["modeles"]))
+        self.assertEqual(self.written["decision-jour-index.json"][0]["jour"], "2026-12-23")
 
     def test_the_state_forgets_old_days(self):
         days = {f"2026-11-{d:02d}": {"x": "ok"} for d in range(1, 31)}
