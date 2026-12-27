@@ -860,6 +860,7 @@ STATUS_LABELS = {"ne_rentre_pas": "n'entre pas", "trop_gros": "trop gros", "eche
 # Hugging Face. Letters as the author wrote them, nothing else.
 OFFICIAL_NAME_OK = re.compile(r"^[A-Za-z0-9][A-Za-z0-9 ._-]{0,80}$")
 REPO_OK = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,95}/[A-Za-z0-9][A-Za-z0-9._-]{0,95}$")
+DAY_OK = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 
 
 def official(repo):
@@ -871,6 +872,43 @@ def official(repo):
     bases = [b.get("id") for b in (info.get("baseModels") or {}).get("models") or [] if b.get("id")]
     base = bases[0] if bases else repo
     return {"nom": re.sub(r"(?i)-gguf$", "", base.split("/")[-1]), "depot": base}
+
+
+def released(repo):
+    """The day (UTC) the author's repo was created on Hugging Face: the nearest
+    thing to a release date the hub knows. It is the repo's day, not the
+    announcement's (openai/gpt-oss-20b: created 2025-08-04, announced the 5th),
+    and a variant's repo dates the variant (a QAT repo, not its family)."""
+    info = get_json(f"https://huggingface.co/api/models/{urllib.parse.quote(repo)}?expand[]=createdAt")
+    day = str(info.get("createdAt", ""))[:10]
+    return day if DAY_OK.match(day) else None
+
+
+def release_days(known, shown):
+    """Adds « sortie » to every published model of modeles.json that has a
+    repo and no answer yet: a new model the night it is named, the ones named
+    before the field existed at the next pass. Asked once: a repo that is gone
+    or says nothing keeps None. A rate limit postpones the rest to the next
+    night; another failure too, and says so (LAGS). The quantizations of one
+    model share its repo: asked once for all of them."""
+    days = {}
+    for model_id in sorted(shown & known.keys()):
+        v = known[model_id]
+        if "sortie" in v or not REPO_OK.match(str(v.get("depot", ""))):
+            continue
+        try:
+            if v["depot"] not in days:
+                days[v["depot"]] = released(v["depot"])
+                time.sleep(1)       # same anonymous limit as the names
+            v["sortie"] = days[v["depot"]]
+        except (OSError, ValueError) as e:
+            log(f"{model_id}: release day unknown ({v['depot']}): {e!r}")
+            if getattr(e, "code", None) == 429:
+                break
+            if getattr(e, "code", None) in (401, 403, 404):
+                v["sortie"] = days[v["depot"]] = None
+            else:
+                LAGS.append(f"date de sortie de {model_id} illisible")
 
 
 def gguf_repo(model_id, rows):
@@ -889,15 +927,17 @@ def gguf_repo(model_id, rows):
 
 
 def model_names(index):
-    """{model id: {nom, depot}} for every published model, kept in the bucket
-    (modeles.json) so Hugging Face is asked once per model: the night a model
-    is first published, discovered or named in the catalogue alike. A « nom »
-    in the catalogue wins over Hugging Face's. A name that cannot be read is
-    asked again the next night, and says so (LAGS)."""
+    """{model id: {nom, depot, sortie}} for every published model, kept in the
+    bucket (modeles.json) so Hugging Face is asked once per model: the night a
+    model is first published, discovered or named in the catalogue alike. A
+    « nom » in the catalogue wins over Hugging Face's. A name that cannot be
+    read is asked again the next night, and says so (LAGS). « sortie » is the
+    day the author's repo was created (release_days)."""
     known = s3_read("modeles.json", {})
     before = json.dumps(known, sort_keys=True)
     rows = index + CONTEXT_ROWS
-    for model_id in sorted({r["modele"] for r in rows if public_row(r) or public_context_row(r)}):
+    shown = {r["modele"] for r in rows if public_row(r) or public_context_row(r)}
+    for model_id in sorted(shown):
         if model_id not in known:
             repo = gguf_repo(model_id, rows)
             if not repo:
@@ -917,6 +957,7 @@ def model_names(index):
         entry = next((m for m in CATALOG["modeles"] if m["id"] == model_id), {})
         if entry.get("nom"):
             known[model_id]["nom"] = entry["nom"]
+    release_days(known, shown)
     if json.dumps(known, sort_keys=True) != before:
         s3_write("modeles.json", known)
     return known
@@ -935,6 +976,8 @@ def public_names(known):
         out[public_id] = {"nom": v["nom"]}
         if REPO_OK.match(str(v.get("depot", ""))):
             out[public_id]["depot"] = v["depot"]
+            if DAY_OK.match(str(v.get("sortie", ""))):
+                out[public_id]["sortie"] = v["sortie"]
     return out
 
 

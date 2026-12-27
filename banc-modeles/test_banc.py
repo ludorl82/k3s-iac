@@ -134,12 +134,19 @@ class OfficialNames(unittest.TestCase):
     ROW = {"date": "2026-12-22T05:00:12+00:00", "moteur": "llamacpp", "version": "b13409",
            "config": "3x3060", "statut": "ok"}
 
-    def names(self, index, bucket, hf):
-        """model_names over a fake bucket and a fake Hugging Face: (names, what was written, lags)."""
+    def names(self, index, bucket, hf, created=None):
+        """model_names over a fake bucket and a fake Hugging Face: (names, what was written, lags).
+        `created`: {repo: createdAt, or an error}; without it the release days are left out."""
         written = {}
+        asked = self.asked = []
 
         def answer(url):
             repo = veille.urllib.parse.unquote(url.split("/api/models/")[1].split("?")[0])
+            if "createdAt" in url:
+                asked.append(repo)
+                if isinstance(created.get(repo), Exception) or repo not in created:
+                    raise created.get(repo) or veille.urllib.error.HTTPError(url, 404, "gone", {}, None)
+                return {"createdAt": created[repo]}
             if isinstance(hf.get(repo), Exception) or repo not in hf:
                 raise hf.get(repo) or veille.urllib.error.HTTPError(url, 404, "gone", {}, None)
             return {"baseModels": {"models": [{"id": b} for b in hf[repo]]}}
@@ -148,6 +155,7 @@ class OfficialNames(unittest.TestCase):
                 mock.patch.object(veille, "get_json", answer), \
                 mock.patch.object(veille, "CONTEXT_ROWS", []), \
                 mock.patch.object(veille.time, "sleep", lambda s: None), \
+                mock.patch.object(veille, "release_days", veille.release_days if created is not None else lambda *a: None), \
                 mock.patch.object(veille, "LAGS", []) as lags:
             return veille.model_names(index), written, list(lags)
 
@@ -202,6 +210,42 @@ class OfficialNames(unittest.TestCase):
         known = {"a": {"nom": "<script>", "depot": "o/r"}, "b": {"nom": "Good-1.5", "depot": "not a repo"},
                  "c": "x", "hf-d": {"nom": "D 2", "depot": "o/D-2"}, "E": {"nom": "E"}}
         self.assertEqual(veille.public_names(known), {"b": {"nom": "Good-1.5"}, "d": {"nom": "D 2", "depot": "o/D-2"}})
+
+    QWEN = {"nom": "Qwen3.8-27B", "depot": "Qwen/Qwen3.8-27B"}
+
+    def test_a_new_model_gets_the_day_its_authors_repo_was_created(self):
+        index = [{**self.ROW, "modele": "qwen38-27b"}]
+        names, written, lags = self.names(index, {}, {"unsloth/Qwen3.8-27B-GGUF": ["Qwen/Qwen3.8-27B"]},
+                                          {"Qwen/Qwen3.8-27B": "2026-08-05T08:22:59.000Z"})
+        self.assertEqual(names, {"qwen38-27b": {**self.QWEN, "sortie": "2026-08-05"}})
+        self.assertEqual((written, lags), ({"modeles.json": names}, []))
+        self.assertEqual(veille.public_names(names), names)
+
+    def test_a_model_named_before_the_field_gets_its_day_once_for_all_its_quantizations(self):
+        index = [{**self.ROW, "modele": m} for m in ("qwen38-27b", "qwen38-27b-q8")]
+        known = {"qwen38-27b": dict(self.QWEN), "qwen38-27b-q8": dict(self.QWEN), "gone": dict(self.QWEN)}
+        names, written, _ = self.names(index, {"modeles.json": known}, {}, {"Qwen/Qwen3.8-27B": "2026-08-05T08:22:59.000Z"})
+        self.assertEqual([names[m].get("sortie") for m in sorted(names)], [None, "2026-08-05", "2026-08-05"])
+        self.assertNotIn("sortie", names["gone"])                # no longer published: not asked
+        self.assertEqual((self.asked, list(written)), (["Qwen/Qwen3.8-27B"], ["modeles.json"]))
+        # Known now: nothing asked, nothing written.
+        self.assertEqual(self.names(index, {"modeles.json": names}, {}, {})[1], {})
+        self.assertEqual(self.asked, [])
+
+    def test_a_day_that_cannot_be_read_waits_and_a_repo_that_is_gone_does_not(self):
+        index = [{**self.ROW, "modele": "qwen38-27b"}]
+        bucket = lambda: {"modeles.json": {"qwen38-27b": dict(self.QWEN)}}      # noqa: E731
+        names, written, lags = self.names(index, bucket(), {}, {"Qwen/Qwen3.8-27B": OSError("timeout")})
+        self.assertEqual((names, written, lags), ({"qwen38-27b": self.QWEN}, {}, ["date de sortie de qwen38-27b illisible"]))
+        limit = veille.urllib.error.HTTPError("u", 429, "slow down", {}, None)
+        self.assertEqual(self.names(index, bucket(), {}, {"Qwen/Qwen3.8-27B": limit}), ({"qwen38-27b": self.QWEN}, {}, []))
+        names, _, lags = self.names(index, bucket(), {}, {})
+        self.assertEqual((names, lags), ({"qwen38-27b": {**self.QWEN, "sortie": None}}, []))
+        self.assertEqual(veille.public_names(names), {"qwen38-27b": self.QWEN})
+
+    def test_only_what_looks_like_a_day_is_published(self):
+        for day in ("2026-08-05T08:22", "<script>", 20260805, None):
+            self.assertEqual(veille.public_names({"a": {**self.QWEN, "sortie": day}}), {"a": self.QWEN})
 
 
 class Discovery(unittest.TestCase):

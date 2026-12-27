@@ -281,6 +281,16 @@ After a night with measurements (a night with nothing new says nothing):
   wins over Hugging Face's. A name that cannot be read is asked again the
   next night and turns monitor 87 red (« nom officiel de … illisible »); a
   rate limit just postpones the rest.
+- **The release day**, `sortie` beside the name (`2026-08-05`): the day
+  (UTC) the author's repo was created on Hugging Face (`createdAt`), asked
+  once per repo and kept in `modeles.json` with the name. It is the repo's
+  day, not the announcement's (`openai/gpt-oss-20b` was created on
+  2025-08-04 and announced the 5th), and the repo of a variant dates the
+  variant: the site says « on Hugging Face since ». A model named before
+  the field existed gets it at the next pass. A repo that is gone keeps
+  `null` and is not asked again; a day that cannot be read is asked again
+  the next night and turns monitor 87 red (« date de sortie de …
+  illisible »); a rate limit just postpones the rest.
 
 `decouverte.exclure` in `catalogue.json` filters out test models (ggml-org
 publishes `spec-for-testing` for its CI): never discovered, never published.
