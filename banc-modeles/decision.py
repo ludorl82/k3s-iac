@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-"""One decision model, measured on the node's CPU (a Job of veille_decision.py).
+"""One decision model, measured on the node's CPU or on its card (a Job of
+veille_decision.py; DECISION_CARTE=1 for the card).
 
 A decision model writes no text: llama-server gives it typed questions about
 a « state » (POST /v1/systemone) and returns probabilities. This fetches the
@@ -8,16 +9,26 @@ decision-catalogue.json, and says what the lab wants to know before relying
 on one: how often it is right, how long a decision takes, and whether its
 confidence means anything.
 
+On the card (measure_card), the same cases give the time of a decision with
+every layer in video memory. The card is not the bench's: it has tenants
+(Frigate, bge-m3 on luna) that are never paused. So the model goes there only
+when it fits whole in what they leave, less a reserve for them, and a model
+that does not is a result (« ne_rentre_pas »), never a partial offload.
+
 The node keeps nothing: a model the catalogue keeps (« garder ») is copied to
 the NAS, then every file under /cache/gguf goes, this run's and what an
-interrupted run left. One line « DECISION-RESULTAT {json} ».
+interrupted run left. With DECISION_SUITE=1 the files stay for the card's Job
+that follows, which removes them. One line « DECISION-RESULTAT {json} ».
 
 Env: DECISION_MODELE (the catalogue entry, JSON), DECISION_THREADS,
-DECISION_MAX_GO (the NAS archive's cap). Standard library and banc.py only;
-llama-server must be in the image (/app).
+DECISION_MAX_GO (the NAS archive's cap), DECISION_CARTE, DECISION_SUITE,
+DECISION_CARTE_MARGE_GO and DECISION_CARTE_RESERVE_GO (decision-catalogue.json,
+« carte »). Standard library and banc.py only; llama-server must be in the
+image (/app), and nvidia-smi for the card.
 """
 import json
 import os
+import re
 import shutil
 import statistics
 import subprocess
@@ -31,6 +42,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 THREADS = os.environ.get("DECISION_THREADS", "6")
 URL = "http://127.0.0.1:8080"
 LOG = "/tmp/serveur.log"
+MIB = 1 << 20
 
 
 def log(msg):
@@ -103,11 +115,31 @@ def free_bytes():
         return next(int(line.split()[1]) * 1024 for line in f if line.startswith("MemAvailable:"))
 
 
-def serve(path):
+def card():
+    """The node's first card: (name, MiB used, MiB in all)."""
+    out = subprocess.run(["nvidia-smi", "--query-gpu=name,memory.used,memory.total", "--format=csv,noheader,nounits"],
+                         capture_output=True, text=True, timeout=20, check=True).stdout
+    name, used, total = (x.strip() for x in out.strip().splitlines()[0].split(","))
+    return name, int(used), int(total)
+
+
+def offloaded(path=LOG):
+    """(layers on the card, layers in all) from the server's log; None when it
+    does not say."""
+    try:
+        with open(path, errors="replace") as f:
+            found = re.findall(r"offloaded (\d+)/(\d+) layers", f.read())
+    except OSError:
+        return None
+    return [int(x) for x in found[-1]] if found else None
+
+
+def serve(path, on_card=False):
     binary = shutil.which("llama-server") or "/app/llama-server"
     out = open(LOG, "w")
     server = subprocess.Popen([binary, "-m", path, "--host", "127.0.0.1", "--port", "8080", "-t", THREADS,
-                               "-c", "4096", "-b", "2048", "-ub", "2048"], stdout=out, stderr=subprocess.STDOUT)
+                               "-c", "4096", "-b", "2048", "-ub", "2048", *(["-ngl", "999"] if on_card else [])],
+                              stdout=out, stderr=subprocess.STDOUT)
     start = time.time()
     while time.time() - start < 600:
         if server.poll() is not None:
@@ -180,14 +212,58 @@ def measure(model, uses):
     return out
 
 
+def measure_card(model, uses):
+    """The same cases with every layer on the card, beside its tenants."""
+    repo, quant = model["source"].rsplit(":", 1)
+    out = {"modele": model["id"], "source": model["source"], "quant": quant, "mode": "carte"}
+    files = banc.gguf_files(repo, quant)
+    if not files:
+        return {**out, "statut": "introuvable"}
+    size = sum(f["size"] for f in files)
+    name, used, total = card()
+    out.update(taille_go=round(size / 1e9, 2), carte=name, vram_total_mio=total, vram_voisins_mio=used)
+    # Asked before anything is fetched or loaded: the weights, a margin for
+    # the context and the compute buffers, and a reserve the tenants may grow
+    # into while the model is there.
+    margin = float(os.environ.get("DECISION_CARTE_MARGE_GO", "0.7")) * 1e9
+    reserve = float(os.environ.get("DECISION_CARTE_RESERVE_GO", "0.5")) * 1e9
+    if size + margin + reserve > (total - used) * MIB:
+        return {**out, "statut": "ne_rentre_pas"}
+    path = fetch(repo, quant)[0]
+    sampler = banc.Sampler()
+    sampler.start()
+    server, load_s = serve(path, on_card=True)
+    try:
+        own, layers = card()[1] - used, offloaded()
+        out.update(vram_modele_mio=own, couches=layers)
+        # A time is the card's only when the weights are in its memory: the
+        # log's count when it gives one, and the memory taken either way.
+        if own * MIB < 0.8 * size or (layers and layers[0] < layers[1]):
+            return {**out, "statut": "pas_sur_la_carte"}
+        out.update(ask(uses), statut="ok", chargement_s=round(load_s, 1))
+    finally:
+        server.kill()
+        server.wait()
+        sampler.active = False
+    if sampler.peak:
+        out["vram_pic_mio"] = max(sampler.peak.values()) - used
+    return out
+
+
 def main():
     model = json.loads(os.environ["DECISION_MODELE"])
+    on_card = os.environ.get("DECISION_CARTE") == "1"
     try:
-        r = measure(model, catalogue()["questions"]["usages"])
+        r = (measure_card if on_card else measure)(model, catalogue()["questions"]["usages"])
     except Exception as e:
         r = {"modele": model["id"], "source": model.get("source"), "statut": "echec", "erreur": repr(e)[:300],
              "serveur": tail(LOG)}
-    r["libere_go"] = round(sweep(f"{banc.CACHE}/gguf") / 1e9, 1)
+    if on_card:
+        r["mode"] = "carte"
+    if os.environ.get("DECISION_SUITE") == "1" and not on_card:   # the card's Job reads them next, then sweeps
+        r["libere_go"] = 0.0
+    else:
+        r["libere_go"] = round(sweep(f"{banc.CACHE}/gguf") / 1e9, 1)
     print("DECISION-RESULTAT " + json.dumps(r, ensure_ascii=False), flush=True)
     return 0 if r["statut"] != "echec" else 1
 
