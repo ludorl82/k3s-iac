@@ -329,9 +329,10 @@ class Watch(unittest.TestCase):
                 calls.append(k)
 
         def job(manifest, marker):
-            card = manifest["metadata"]["labels"]["banc/mode"] == "decision-carte"
+            mode = manifest["metadata"]["labels"]["banc/mode"]
+            card = mode != "decision"
             node = manifest["spec"]["template"]["spec"]["nodeSelector"]["kubernetes.io/hostname"]
-            calls.append(("carte", node) if card else "job")
+            calls.append(({"decision-carte": "carte", "decision-jour": "jour"}[mode], node) if card else "job")
             if card:                                          # the cards are the bench's while it measures
                 assert [s["spec"]["replicas"] for s in services.values()] == [0, 0]
                 assert files["cartes-voix.json"]["banc"] == "decision"
@@ -346,15 +347,162 @@ class Watch(unittest.TestCase):
             nas_answers=lambda: True, notify=lambda *a: (calls.append("notify"), notes.append(a))[0],
             s3_read=lambda k, d: json.loads(json.dumps(files.get(k, d))), s3_write=write)
         back = lambda moved, peers, log: (calls.append(("back", moved, peers)), over.get("left", []))[1]
+        fetch = over.get("fetch", lambda v, cat: None)            # the console has no set, unless a test says so
         with mock.patch.object(vd, "prepare", over.get("prepare", lambda t, log: (calls.append("prepare"), ([], ["robin"]))[1])), \
-                mock.patch.object(vd, "bring_back", back), mock.patch.object(vd.time, "sleep", lambda s: None):
+                mock.patch.object(vd, "bring_back", back), mock.patch.object(vd.time, "sleep", lambda s: None), \
+                mock.patch.object(vd, "fetch_daily", fetch):
             try:
                 return vd.run(v), calls
             except RuntimeError as e:
                 return e, calls
 
-    def cards(self, calls):
-        return [c[1] for c in calls if isinstance(c, tuple) and c[0] == "carte"]
+    def cards(self, calls, what="carte"):
+        return [c[1] for c in calls if isinstance(c, tuple) and c[0] == what]
+
+    DAY = {"source": "essai", "cas": [{"usage": "verdict", "etat": f"Phrase : a{i}.\nCode :\na = {i}", "attendu": i % 2 == 0}
+                                      for i in range(6)] + [{"usage": "aiguillage", "etat": "Monte le son", "attendu": "media"}]}
+
+    def all_measured(self, **more):
+        """Every model of the catalogue measured on the fixed cases, CPU and card."""
+        return {"mesures": {vd.key(m, "v1.2.0", self.cat): {"statut": "ok", "carte": "ok", "carte_noeud": "stella"}
+                            for m in self.cat["modeles"]}, **more}
+
+    def test_the_cases_of_the_day_are_checked_one_by_one(self):
+        raw = {"cas": self.DAY["cas"] + [
+            {"usage": "inconnu", "etat": "x", "attendu": True}, {"usage": "verdict", "etat": "x", "attendu": "oui"},
+            {"usage": "aiguillage", "etat": "x", "attendu": "cuisine"}, {"usage": "verdict", "etat": "", "attendu": True},
+            {"usage": "verdict", "etat": "x" * 1501, "attendu": True}, {"usage": "verdict", "attendu": True}, "x"]}
+        uses, dropped = vd.daily_cases(self.cat, raw)
+        self.assertEqual(([u["id"] for u in uses], [len(u["cas"]) for u in uses], dropped), (["aiguillage", "verdict"], [1, 6], 7))
+        # The question and its criteria are the catalogue's; only the cases are the day's.
+        mine = next(u for u in self.cat["questions"]["usages"] if u["id"] == "aiguillage")
+        self.assertEqual((uses[0]["instructions"], uses[0]["criteria"], uses[0]["cas"]),
+                         (mine["instructions"], mine["criteria"], [{"etat": "Monte le son", "attendu": "media"}]))
+        many = {"cas": [{"usage": "verdict", "etat": str(i), "attendu": True} for i in range(100)]}
+        uses, dropped = vd.daily_cases(self.cat, many)
+        self.assertEqual((len(uses[0]["cas"]), dropped), (self.cat["veille"]["jour"]["max_cas"], 40))
+        for junk in ({}, [], {"cas": "x"}, None):
+            self.assertEqual(vd.daily_cases(self.cat, junk), ([], 0))
+
+    def test_the_newest_set_not_too_old_is_the_one_asked(self):
+        def at(**files):
+            return vd.daily_set(types.SimpleNamespace(NOW=NOW, log=lambda m: None, s3_read=lambda k, d: files.get(k, d)), self.cat, {})
+        self.assertIsNone(at())
+        self.assertEqual(at(**{"decision-jour/2026-12-23.json": self.DAY, "decision-jour/2026-12-22.json": {}})["date"], "2026-12-23")
+        day = at(**{"decision-jour/2026-12-24.json": self.DAY})
+        self.assertEqual((day["date"], day["source"], day["cas"]), ("2026-12-24", "essai", 7))
+        self.assertIsNone(at(**{"decision-jour/2026-12-21.json": self.DAY}))                 # three days old
+        self.assertIsNone(at(**{"decision-jour/2026-12-24.json": {"cas": self.DAY["cas"][:4]}}))   # too few to say anything
+
+    def test_the_job_of_the_day_carries_its_cases(self):
+        m, day = self.cat["modeles"][0], {"date": "2026-12-24", "usages": vd.daily_cases(self.cat, self.DAY)[0]}
+        job = vd.manifest(m, "v1.2.0", self.cat, NOW, card="vega", day=day)
+        env = {e["name"]: e["value"] for e in job["spec"]["template"]["spec"]["containers"][0]["env"]}
+        self.assertEqual(json.loads(env["DECISION_JOUR"]), day["usages"])
+        self.assertEqual((env["DECISION_CARTE"], job["metadata"]["labels"]["banc/mode"], job["spec"]["activeDeadlineSeconds"]),
+                         ("1", "decision-jour", 900))
+        self.assertNotEqual(job["metadata"]["name"], vd.manifest(m, "v1.2.0", self.cat, NOW, card="vega")["metadata"]["name"])
+        with self.assertRaises(ValueError):
+            vd.manifest(m, "v1.2.0", self.cat, NOW, day=day)
+        # In the Job, those cases are the ones asked.
+        asked = []
+        with mock.patch.dict(os.environ, {"DECISION_MODELE": json.dumps(m), "DECISION_CARTE": "1", "DECISION_JOUR": env["DECISION_JOUR"]}), \
+                mock.patch.object(decision, "measure_card", lambda model, uses: (asked.append(uses), {"modele": "m", "statut": "ok"})[1]), \
+                mock.patch.object(decision, "sweep", lambda root: 0), mock.patch("builtins.print"):
+            decision.main()
+        self.assertEqual(asked, [day["usages"]])
+
+    def test_the_set_of_the_day_is_asked_once_of_every_model_the_cards_measured_and_kept_apart(self):
+        state = self.all_measured()
+        gone = vd.key(self.cat["modeles"][-1], "v1.2.0", self.cat)
+        state["mesures"][gone]["carte"] = "ne_rentre_pas"                                    # not asked every night
+        results, calls = self.run_watch(**{"decision-etat.json": state, "decision-jour/2026-12-24.json": self.DAY})
+        n = len(self.cat["modeles"]) - 1
+        self.assertEqual((calls.count("prepare"), calls.count("job"), self.cards(calls), len(self.cards(calls, "jour"))), (0, 0, [], n))
+        self.assertEqual(set(self.cards(calls, "jour")), {"stella", "vega"})
+        self.assertEqual([c for c in calls if isinstance(c, tuple) and c[0].startswith("voix/")],
+                         [("voix/stt", 0), ("voix/voix", 0), ("voix/stt", 1), ("voix/voix", 1)])
+        rows = self.written["decision-jour-index.json"]
+        self.assertEqual([(r["modele"], r["jour"], r["jeu"], r["statut"]) for r in rows],
+                         [(m["id"], "2026-12-24", "essai", "ok") for m in self.cat["modeles"][:n]])
+        self.assertNotIn("decision-index.json", self.written)                                # the fixed cases' index is not touched
+        after = self.written["decision-etat.json"]
+        self.assertEqual((after["mesures"], set(after["jour"]["2026-12-24"])), (state["mesures"], {m["id"] for m in self.cat["modeles"][:n]}))
+        self.assertEqual((len(self.notes), self.notes[0][0]), (1, "Banc de décision, jeu du 2026-12-24 : 7 cas"))
+        self.assertIn(f"{self.cat['modeles'][0]['id']} : 5 justes sur 6, 900 ms", self.notes[0][1])
+        self.assertEqual(vd.failed(results), [])
+        # The night after, the same set: nobody is asked again, nothing is paused.
+        again = {"decision-etat.json": after, "decision-jour/2026-12-24.json": self.DAY}
+        self.assertEqual(self.run_watch(**again), ([], []))
+        # A run that died half-way asks only the rest.
+        del after["jour"]["2026-12-24"][self.cat["modeles"][0]["id"]]
+        _, calls = self.run_watch(**again)
+        self.assertEqual(len(self.cards(calls, "jour")), 1)
+
+    def test_a_job_of_the_day_that_fails_is_red_and_the_plan_asks_nothing(self):
+        files = {"decision-etat.json": self.all_measured(), "decision-jour/2026-12-24.json": self.DAY}
+        results, _ = self.run_watch(job=lambda job, marker: None, **files)
+        self.assertEqual(vd.failed(results), [m["id"] for m in self.cat["modeles"]])
+        self.assertEqual(self.run_watch(plan_only=True, **files), ([], []))
+
+    def console(self, stdout, code=0, files=None):
+        """fetch_daily against a played console and bucket: (the day or the error, what was written, the ssh command)."""
+        written, seen = {}, []
+        def run(cmd, **k):
+            seen.append(cmd)
+            return types.SimpleNamespace(returncode=code, stdout=stdout, stderr="")
+        v = types.SimpleNamespace(NOW=NOW, log=lambda m: None, s3_read=lambda k, d: (files or {}).get(k, d),
+                                  s3_write=lambda k, o: written.__setitem__(k, o))
+        try:
+            return vd.fetch_daily(v, self.cat, run), written, seen[0]
+        except (RuntimeError, ValueError) as e:
+            return e, written, seen[0]
+
+    def test_the_set_of_the_day_is_fetched_from_the_console_into_the_bucket(self):
+        line = "DECISION-JOUR " + json.dumps({**self.DAY, "date": "2026-12-23", "source": "verdicts de la nuit (session A)"})
+        day, written, cmd = self.console("motd\n" + line + "\n")
+        self.assertEqual((day, list(written)), ("2026-12-23", ["decision-jour/2026-12-23.json"]))
+        self.assertEqual(written["decision-jour/2026-12-23.json"], {"source": "verdicts de la nuit (session A)", "cas": self.DAY["cas"]})
+        # The console container's sshd, its pinned key, and no command of ours: the key is forced.
+        self.assertEqual((cmd[cmd.index("-p") + 1], cmd[-1]), ("2222", "ludorl82@coquille.tptpt.in"))
+        self.assertIn("StrictHostKeyChecking=yes", cmd)
+        hosts = open(os.path.join(os.path.dirname(os.path.abspath(vd.__file__)), "known-hosts.yaml"), encoding="utf-8").read()
+        self.assertIn("    [coquille.tptpt.in]:2222 ssh-ed25519 ", hosts)
+        # That day's file is already there (asked once; one put by hand wins): not written again.
+        self.assertEqual(self.console(line, files={"decision-jour/2026-12-23.json": {"cas": []}})[:2], ("2026-12-23", {}))
+        # A night without verdicts is a quiet day, not a failure.
+        self.assertEqual(self.console('DECISION-JOUR {"date": null, "source": "x", "cas": []}')[:2], (None, {}))
+        # Anything else is: a console that refuses, no line, two lines, junk, a day that is not a day.
+        for out, code in ((line, 255), ("", 0), (line + "\n" + line, 0), ("DECISION-JOUR [1]", 0), ("DECISION-JOUR {oops", 0),
+                          ('DECISION-JOUR {"date": "../../etat", "cas": [{}]}', 0)):
+            error, written, _ = self.console(out, code)
+            self.assertIsInstance(error, (RuntimeError, ValueError), out)
+            self.assertEqual(written, {})
+
+    def test_a_console_that_cannot_be_asked_is_red_and_the_bench_goes_on(self):
+        def down(v, cat):
+            raise RuntimeError("ssh ludorl82@coquille.tptpt.in : code 255")
+        results, calls = self.run_watch(fetch=down, **{"decision-etat.json": self.all_measured()})
+        self.assertEqual((calls, vd.failed(results)), ([], ["jeu du jour"]))                # nothing else to do: only that
+        results, calls = self.run_watch(fetch=down)
+        n = self.cat["veille"]["par_nuit"]
+        self.assertEqual((calls.count("job"), len(self.cards(calls)), vd.failed(results)), (n, n, ["jeu du jour"]))
+        self.assertIn(f"{n} modèles", self.notes[0][0])
+        # The plan asks nobody.
+        self.assertEqual(self.run_watch(fetch=down, plan_only=True), ([], []))
+
+    def test_what_the_console_gave_is_asked_the_same_night(self):
+        def fetch(v, cat):
+            v.s3_write("decision-jour/2026-12-23.json", self.DAY)
+        _, calls = self.run_watch(fetch=fetch, **{"decision-etat.json": self.all_measured()})
+        self.assertEqual(len(self.cards(calls, "jour")), len(self.cat["modeles"]))
+        self.assertEqual(self.written["decision-jour-index.json"][0]["jour"], "2026-12-23")
+
+    def test_the_state_forgets_old_days(self):
+        days = {f"2026-11-{d:02d}": {"x": "ok"} for d in range(1, 31)}
+        _, _ = self.run_watch(**{"decision-etat.json": self.all_measured(jour=days), "decision-jour/2026-12-24.json": self.DAY})
+        kept = self.written["decision-etat.json"]["jour"]
+        self.assertEqual((len(kept), min(kept), max(kept)), (30, "2026-11-02", "2026-12-24"))
 
     def test_nothing_new_does_not_touch_the_node(self):
         done = {"mesures": {vd.key(m, "v1.2.0", self.cat): {"statut": "ok", "carte": "ok", "carte_noeud": "stella"}

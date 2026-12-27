@@ -1,7 +1,11 @@
 # The hosts the orchestrators dial, each through a forced command: bob (pause /
 # reprise of the chat server, nixos-iac hosts/bob) luna (emptied for the decision
 # models' bench, nixos-iac hosts/luna), and stella and vega (which send luna's
-# guests back, nixos-iac modules/decision-retour.nix).
+# guests back, nixos-iac modules/decision-retour.nix), and the console
+# container on coquille, sshd on 2222 (the set of the day of the decision
+# models' bench, nixos-iac scripts/decision-jour.py). Its key is the one
+# cronicle/known-hosts-configmap.yaml pins for the same port: a non-default
+# port is keyed as [host]:port.
 apiVersion: v1
 kind: ConfigMap
 metadata:
@@ -13,3 +17,4 @@ data:
     luna.tptpt.in ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIGRPQ/e93ZBA3H6qSw31MbrnkvcRD9XM5DH2v0sgwEBM
     stella.tptpt.in ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIKNtGTxMdrB/qt3l2MkEEOyE9NsF/ZOEbABdOhrJNQmL
     vega.tptpt.in ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAILv1x57VylPFJRzcT5+cKChstanYlMZUc1DuF0DQTEge
+    [coquille.tptpt.in]:2222 ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIHmM1U2MFa+SDNyOlXpEoNzMxqu90H+g6Zdou3HnMyQz

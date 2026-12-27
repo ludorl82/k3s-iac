@@ -24,6 +24,21 @@
    "reserve_go": 0,
    "minutes": 20,
    "attente_minutes": 60
+  },
+  "jour": {
+   "_": "The set of the day (« ssh_doc »: where it comes from): decision-jour/<AAAA-MM-JJ>.json in the bench's bucket (« prefixe »), {\"source\": who wrote it, \"cas\": [{\"usage\": an id of « questions.usages », \"etat\": the text, \"attendu\": the answer}]}. The watch takes the newest one, at most « age_max_jours » old, and asks it of every catalogue model the cards measured, in the same pause as the card Jobs; the results stay apart (decision-jour-index.json) and « questions.version » does not move. Fewer than « min_cas » good cases: not asked. More than « max_cas », or a text longer than « etat_max » characters: dropped. « minutes »: the most one model may take. « memoire_jours »: how long the state remembers who was asked. The cases describe the lab: they live in the bucket, never in this repository. Remove this block and only the fixed cases are asked.",
+   "ssh_doc": "Where the watch goes for the newest set before it looks in the bucket: the console's sshd, where the bench's key is forced to decision-jour (nixos-iac scripts/decision-jour.py, hosts/coquille): the night's last verdicts, as cases of the use « verdict ». What it gives is written to the bucket under its day unless that day's file is already there. Remove « ssh » and only files put in the bucket are asked.",
+   "ssh": {
+    "cible": "ludorl82@coquille.tptpt.in",
+    "port": 2222
+   },
+   "prefixe": "decision-jour/",
+   "age_max_jours": 2,
+   "min_cas": 5,
+   "max_cas": 60,
+   "etat_max": 1500,
+   "minutes": 15,
+   "memoire_jours": 30
   }
  },
  "modeles": [
