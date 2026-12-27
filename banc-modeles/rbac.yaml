@@ -38,3 +38,29 @@ roleRef:
   kind: Role
   name: banc-veille
   apiGroup: rbac.authorization.k8s.io
+---
+# Game mode: the speech and decision benches measure on the arcades' cards and
+# leave an arcade someone plays on alone (the taint jeu on its node,
+# veille_voix.in_game). Reading those two nodes, nothing else in the cluster.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: banc-veille-arcades
+rules:
+  - apiGroups: [""]
+    resources: ["nodes"]
+    resourceNames: ["arcade1", "arcade2"]
+    verbs: ["get"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: banc-veille-arcades
+subjects:
+  - kind: ServiceAccount
+    name: banc-veille
+    namespace: banc-modeles
+roleRef:
+  kind: ClusterRole
+  name: banc-veille-arcades
+  apiGroup: rbac.authorization.k8s.io

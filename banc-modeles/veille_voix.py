@@ -134,10 +134,34 @@ def scale(v, target, replicas=None):
     v.k8s("PUT", path, current)
 
 
+GAME_TAINT = "jeu"
+
+
+def in_game(v, node):
+    """Someone plays on this node: the speech nodes are the arcades, and game
+    mode taints one with jeu=actif:NoExecute (nixos-iac hosts/luna,
+    arcade-ctl). A Job sent there would wait for the game to end, and one
+    already there is evicted. A node that cannot be read is taken as free:
+    the bench ran without this question before."""
+    try:
+        taints = v.k8s("GET", f"/api/v1/nodes/{node}")["spec"].get("taints") or []
+    except Exception as e:
+        v.log(f"speech: {node} could not be read ({e!r}): taken as free")
+        return False
+    return any(t.get("key") == GAME_TAINT for t in taints)
+
+
+def free_nodes(v, nodes):
+    """The nodes nobody plays on, in the order given."""
+    return [n for n in nodes if not in_game(v, n)]
+
+
 def holds_a_speech_card(v, watch, target):
-    """A service with `si_pod` (Frigate, bge-m3: they live on luna) is paused
-    only when one of its pods runs on a speech node, where it would hold the
-    card. One without it is the house's speech: always there."""
+    """A service with `si_pod` is paused only when one of its pods runs on a
+    speech node, where it would hold the card. One without it is the house's
+    speech: always paused (the voice may be on stella in relief, away from
+    the bench's cards; it is stopped all the same and comes back on an
+    arcade)."""
     if not target.get("si_pod"):
         return True
     pods = v.k8s("GET", f"/api/v1/namespaces/{target['namespace']}/pods"
@@ -257,17 +281,23 @@ def run(v):
         # run measures nothing and puts nothing back. The next one will.
         v.log(f"speech: the cards are held by the {other} bench: nothing tonight")
         return []
-    nas = bool(archive()) and v.nas_answers()
     resume(v, watch, state)              # a run that died while the service was paused
     # The same for the decision bench, which runs once a night: its dead run
     # would leave the house without its speech models until the next evening.
     theirs = v.s3_read("decision-etat.json", {})
     resume(v, watch, theirs, "decision-etat.json")
+    # The node named first, or another speech node when someone plays on it.
+    free = free_nodes(v, [watch["noeud"]] + [n for n in watch["noeuds_permis"] if n != watch["noeud"]])
+    if not free:
+        v.log("speech: someone plays on every speech node: nothing tonight")
+        return []
+    node = free[0]
+    nas = bool(archive()) and v.nas_answers()
     if not todo:
         # Every run cleans the node's cache; on quiet weeks, a run for that alone.
         last = state.get("menage", "")
         if not last or v.NOW - dt.datetime.fromisoformat(last) > dt.timedelta(days=watch["menage_jours"]):
-            r = v.run_job_raw(manifest({"id": "menage", "revision": ""}, "", watch["noeud"], v.NOW, nas, mode="menage"),
+            r = v.run_job_raw(manifest({"id": "menage", "revision": ""}, "", node, v.NOW, nas, mode="menage"),
                               "STT-RESULTAT ") or {}
             v.log(f"speech, cleanup: {json.dumps(r, ensure_ascii=False)}")
             if r.get("statut") == "ok":
@@ -281,13 +311,18 @@ def run(v):
     try:
         pause(v, watch, state)
         for m in todo:
-            job = manifest(m, watch["jeu"], watch["noeud"], v.NOW, nas)
+            job = manifest(m, watch["jeu"], node, v.NOW, nas)
             r = v.run_job_raw(job, "STT-RESULTAT ") or {"modele": m["id"], "depot": m["depot"], "jeu": watch["jeu"],
                                                          "statut": "echec", "erreur": "aucun résultat dans le journal"}
-            r["date"], r["noeud"] = v.NOW.isoformat(timespec="seconds"), watch["noeud"]
+            if r.get("statut") != "ok" and in_game(v, node):
+                # A game started meanwhile and evicted the Job: that says
+                # nothing about the model. Not written down, asked again.
+                v.log(f"speech: {m['id']} not measured, a game started on {node}: the rest waits for another night")
+                break
+            r["date"], r["noeud"] = v.NOW.isoformat(timespec="seconds"), node
             v.log(f"speech: {line(r)}")
             state.setdefault("mesures", {})[key(m, watch["jeu"])] = {"date": r["date"], "statut": r.get("statut"),
-                                                                    "noeud": watch["noeud"]}
+                                                                    "noeud": node}
             state["menage"] = r["date"]
             if m.get("decouvert"):
                 r["decouvert"] = True
@@ -301,8 +336,9 @@ def run(v):
             resume(v, watch, state)
         finally:
             release(v)
-    v.notify(f"Banc de transcription : {len(results)} modèle{'s' if len(results) > 1 else ''}",
-             "\n".join(line(r) for r in results))
+    if results:
+        v.notify(f"Banc de transcription : {len(results)} modèle{'s' if len(results) > 1 else ''}",
+                 "\n".join(line(r) for r in results))
     return results
 
 
@@ -326,15 +362,17 @@ def card_label(name):
 def public_row(r, cat):
     """One voix-index.json row → one public row, or None. Allowlist of fields,
     every value checked: no error text, no node name, no transcript. Only the
-    nodes and the cards the speech bench is allowed (noeuds_permis,
-    cartes_publiees); a row without its card is not published. A row without
+    nodes that hold or held the speech bench's cards (noeuds_publies, or
+    noeuds_permis without it) and those cards (cartes_publiees); a row
+    without its card is not published. A row without
     its node is from before the node was written down (2026-12-24): vega."""
     watch = cat["veille"]
     model, card = str(r.get("modele", "")).removeprefix("hf-"), card_label(r.get("carte"))
     total = r.get("carte_mio")
     if (not NAME_OK.match(model) or not REPO_OK.match(str(r.get("depot", "")))
             or r.get("statut") not in PUBLIC_STATUSES or r.get("jeu") not in cat["jeux"]
-            or (r.get("noeud") or "vega") not in watch["noeuds_permis"] or card not in watch["cartes_publiees"]
+            or (r.get("noeud") or "vega") not in watch.get("noeuds_publies", watch["noeuds_permis"])
+            or card not in watch["cartes_publiees"]
             or not isinstance(total, int) or isinstance(total, bool) or not 1024 <= total < 1e6
             or not re.match(r"^\d{4}-\d{2}-\d{2}", str(r.get("date", "")))):
         return None

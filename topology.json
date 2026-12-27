@@ -146,6 +146,11 @@
       "to": "app:frigate"
     },
     {
+      "from": "workload:frigate/voice-return",
+      "kind": "part-of",
+      "to": "app:frigate"
+    },
+    {
       "from": "workload:frigate/return-to-luna",
       "kind": "part-of",
       "to": "app:frigate"
@@ -486,11 +491,6 @@
       "to": "app:voix"
     },
     {
-      "from": "workload:voix/voix",
-      "kind": "pinned-to",
-      "to": "host:vega"
-    },
-    {
       "from": "workload:voix/relais",
       "kind": "part-of",
       "to": "app:voix"
@@ -504,11 +504,6 @@
       "from": "workload:voix/stt",
       "kind": "part-of",
       "to": "app:voix"
-    },
-    {
-      "from": "workload:voix/stt",
-      "kind": "pinned-to",
-      "to": "host:stella"
     },
     {
       "from": "app:logging",
@@ -860,6 +855,16 @@
       "source": "frigate/ingressroute.yaml"
     },
     {
+      "id": "workload:frigate/voice-return",
+      "kind": "workload",
+      "label": "voice-return",
+      "layer": "cluster",
+      "meta": {
+        "kind": "CronJob"
+      },
+      "source": "frigate/voice-return.yaml"
+    },
+    {
       "id": "workload:frigate/return-to-luna",
       "kind": "workload",
       "label": "return-to-luna",
@@ -867,7 +872,7 @@
       "meta": {
         "kind": "CronJob"
       },
-      "source": "frigate/return-to-luna.yaml"
+      "source": "frigate/voice-return.yaml"
     },
     {
       "id": "workload:frigate/recording-watchdog",

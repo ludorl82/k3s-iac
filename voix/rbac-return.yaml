@@ -1,28 +1,30 @@
-# frigate/return-to-luna.yaml may restart bge-m3, to bring it back to luna.
+# frigate/voice-return.yaml may restart the voice, to bring it back from
+# stella to an arcade's card, and looks where the voice and the transcription
+# run to choose the arcade. Nothing else in this namespace.
 apiVersion: rbac.authorization.k8s.io/v1
 kind: Role
 metadata:
-  name: return-to-luna
-  namespace: bge-m3
+  name: voice-return
+  namespace: voix
 rules:
   - apiGroups: [""]
     resources: ["pods"]
     verbs: ["list"]
   - apiGroups: ["apps"]
     resources: ["deployments"]
-    resourceNames: ["bge-m3"]
+    resourceNames: ["voix"]
     verbs: ["get", "patch"]
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: RoleBinding
 metadata:
-  name: return-to-luna
-  namespace: bge-m3
+  name: voice-return
+  namespace: voix
 subjects:
   - kind: ServiceAccount
-    name: return-to-luna
+    name: voice-return
     namespace: frigate
 roleRef:
   kind: Role
-  name: return-to-luna
+  name: voice-return
   apiGroup: rbac.authorization.k8s.io

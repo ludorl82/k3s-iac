@@ -1,9 +1,28 @@
 # stt: the house's own speech-to-text for Home Assistant, Cohere Transcribe 2
 # over Wyoming (Ludo's decision, 2026-12-24). See README.md, « Transcription ».
 #
-# On stella: the model holds 4.5 to 5 GB of the RTX 3060 Laptop (6 GB), which
-# vega's card, next to the voice, does not have. It has
-# stella's card to itself: a bench run by hand on stella would find it taken.
+# On an arcade's RTX 3050 8 GB (arcade1 or arcade2, luna's gaming guests,
+# k3s nodes that stay on), never stella: the model holds 4.5 to 5 GB, which
+# stella's RTX 3060 Laptop (6 GB) does not have next to Frigate and bge-m3.
+# Never on the card the voice holds either (the anti-affinity below: 7.9 GB
+# together, a card has 8).
+# GAME MODE: an arcade someone plays on carries the taint
+# jeu=actif:NoExecute (nixos-iac hosts/luna, arcade-ctl), not tolerated here
+# on purpose: the pod is evicted and takes the other arcade. The voice is
+# there? This pod outranks it (priorityClassName), so the scheduler evicts the
+# voice, which goes to stella. Both arcades in game mode: Pending until a
+# game ends, and the relay (relais.yaml) asks Google meanwhile.
+# Before: on stella's card, alone (2026-12-24 to the re-deal of the cards).
+apiVersion: scheduling.k8s.io/v1
+kind: PriorityClass
+metadata:
+  name: voix-oreilles
+value: 1000
+globalDefault: false
+description: >-
+  The house's transcription: when game mode leaves one arcade card, it takes
+  it from the voice, which has stella's card to fall back on.
+---
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -21,8 +40,18 @@ spec:
       labels:
         app: stt
     spec:
-      nodeSelector:
-        kubernetes.io/hostname: stella
+      priorityClassName: voix-oreilles
+      affinity:
+        nodeAffinity:
+          requiredDuringSchedulingIgnoredDuringExecution:
+            nodeSelectorTerms:
+              - matchExpressions:
+                  - { key: gpu, operator: In, values: [nvidia] }
+                  - { key: kubernetes.io/hostname, operator: In, values: [arcade1, arcade2] }
+        podAntiAffinity:
+          requiredDuringSchedulingIgnoredDuringExecution:
+            - labelSelector: { matchLabels: { app: voix } }
+              topologyKey: kubernetes.io/hostname
       runtimeClassName: nvidia-cdi  # frigate/runtimeclass.yaml
       automountServiceAccountToken: false
       enableServiceLinks: false
@@ -69,7 +98,8 @@ spec:
           ports:
             # hostPort, as for the voice (deployment.yaml): the caller's address
             # arrives intact, and networkpolicy.yaml lets Home Assistant alone
-            # in. HA dials stella.tptpt.in:10300 (172.16.10.98).
+            # in. Home Assistant dials the relay, which finds this pod by its
+            # Service wherever it runs.
             - { name: wyoming, containerPort: 10300, hostPort: 10300 }
           # The port opens once the model is on the card and warmed up.
           startupProbe:
