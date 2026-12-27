@@ -253,6 +253,7 @@ class Run(unittest.TestCase):
             for script in ("stt", "tts"):
                 job = veille_voix.manifest(m, "cv-qc-v1", node, self.NOW, script=script)
                 self.assertEqual(job["spec"]["template"]["spec"]["nodeSelector"], {"kubernetes.io/hostname": node})
+                self.assertEqual([t["key"] for t in job["spec"]["template"]["spec"]["tolerations"]], ["dedicated"])
         with self.assertRaises(ValueError):
             veille_voix.manifest(m, "cv-qc-v1", "bob", self.NOW)
 

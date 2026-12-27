@@ -231,6 +231,8 @@ class Watch(unittest.TestCase):
             self.assertEqual((env["DECISION_CARTE"], env["NVIDIA_VISIBLE_DEVICES"], env["DECISION_CARTE_MARGE_GO"],
                               env["DECISION_CARTE_RESERVE_GO"]), ("1", "all", "0.7", "0"))
             self.assertNotIn("nvidia.com/gpu", json.dumps(job))
+            # The arcades are reserved: tolerated. Game mode: never.
+            self.assertEqual([t["key"] for t in spec["tolerations"]], ["dedicated"])
             self.assertEqual(job["spec"]["activeDeadlineSeconds"], 1200)
             self.assertNotEqual(job["metadata"]["name"], cpu["metadata"]["name"])
             # It fetches the files itself: the NAS is mounted there too.

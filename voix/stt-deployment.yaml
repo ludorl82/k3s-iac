@@ -52,6 +52,10 @@ spec:
           requiredDuringSchedulingIgnoredDuringExecution:
             - labelSelector: { matchLabels: { app: voix } }
               topologyKey: kubernetes.io/hostname
+      # The arcades are reserved (nixos-iac: dedicated=voix:NoSchedule on both
+      # nodes). Tolerated here; the game-mode taint (jeu) never is.
+      tolerations:
+        - { key: dedicated, operator: Equal, value: voix, effect: NoSchedule }
       runtimeClassName: nvidia-cdi  # frigate/runtimeclass.yaml
       automountServiceAccountToken: false
       enableServiceLinks: false

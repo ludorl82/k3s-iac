@@ -185,6 +185,8 @@ def manifest(model, version, cat, now, nas=False, card=None, day=None):
                            "resources": {"requests": {"cpu": "1" if card else str(watch["fils"]), "memory": "2Gi"}}}]}
     if card:
         pod["runtimeClassName"] = "nvidia-cdi"                # frigate/runtimeclass.yaml
+        # The arcades are reserved (dedicated=voix); the game-mode taint (jeu) is never tolerated.
+        pod["tolerations"] = [{"key": "dedicated", "operator": "Equal", "value": "voix", "effect": "NoSchedule"}]
     return {"apiVersion": "batch/v1", "kind": "Job",
             "metadata": {"name": f"decision-{now:%m%d}-{digest}", "namespace": "banc-modeles",
                          "labels": {"app": "banc-modeles", "banc/mode": mode}},
