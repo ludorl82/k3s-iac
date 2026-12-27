@@ -341,7 +341,10 @@ pauses them **only when one is back on stella or vega**, where it would hold a
 card the bench needs (`rbac-banc.yaml` in `frigate/` and `bge-m3/`: list the
 pods, scale that one Deployment); the cameras then record nothing for the time
 of the run. The bench runs at night, twice,
-55 minutes at most each. The note `pause` in `voix-etat.json` is written before
+55 minutes at most each. The decision models' bench borrows this pause and
+the same two cards (« Decision models » below): a lease in the bucket
+(`cartes-voix.json`) keeps the two apart, and a run of this watch that finds
+the other bench on the cards measures nothing. The note `pause` in `voix-etat.json` is written before
 each scale-down: a watch that dies leaves it, and the next run puts the
 services back first. A service someone already stopped is left alone. A cleanup
 run takes no card and pauses nothing. A measurement **by hand** still needs the
@@ -450,8 +453,8 @@ English.
 A decision model writes no text: llama-server (v1.2.0 and later) gives it
 typed questions about a « state » through `POST /v1/systemone` and returns
 probabilities. The chat bench cannot measure one (501 on a chat request), so
-they have a bench of their own, **on luna, at night**: on its CPU, then on its
-card.
+they have a bench of their own, **at night**: on luna's CPU, then on the
+RTX 3050 8 GB of stella and vega.
 
 - `decision-catalogue.json`: the models, the watch's settings, and the cases
   (`questions`), written from uses in the lab: routing a voice command,
@@ -468,27 +471,56 @@ card.
   Per use: right answers, median time of a decision, mean probability given to
   right and to wrong answers.
 
-**Two Jobs a model: the CPU, then the card** (`veille.carte` in the
-catalogue). The second Job asks the same cases with every layer on luna's
-card (image `full-cuda-<version>`, `-ngl 999`) and its result is the `carte`
-of the model's row: time of a decision, right answers, video memory taken.
+**Two Jobs a model, in two phases: the CPU on luna, then a card on stella or
+vega** (`veille.carte` in the catalogue; Ludo, 2026-12-27). The second Job asks
+the same cases with every layer on the card (image `full-cuda-<version>`,
+`-ngl 999`) and its result is the `carte` of the model's row: time of a
+decision, right answers, video memory taken, and the node.
 
-- **The card is Frigate's and bge-m3's, and they are never paused**, moved nor
-  scaled: the Job asks for no `nvidia.com/gpu`, like them, and takes the memory
-  they leave. While it asks its cases they share the card's compute with it.
-- **Whole on the card or not at all.** Before anything is fetched: the files,
-  plus `marge_go` (context, buffers), plus `reserve_go` left free for the
-  tenants, must fit in the memory free at that moment. Otherwise the result is
-  `ne_rentre_pas`. After loading, the memory the card gained and the log's
-  count of layers must say the weights are there, or it is `pas_sur_la_carte`
-  and no time is kept: a time measured half on the CPU is not the card's.
-- **Catching up.** A model whose CPU measurement is there without a `carte`
-  (measured before 2026-12-27, or on a night the CUDA image was not out) gets
-  its card Job alone, on the row it already has, within `par_nuit`.
-- **Red**: a card Job that fails for a model of the catalogue. Not fitting is a
-  result.
-- The CPU Job leaves the files in the cache for the card's, which empties it;
-  the card's Job runs whatever the CPU's said, for that reason.
+- **The cards are the house's speech models', and those are paused for the
+  measurements**: the watch borrows the speech bench's pause as it is
+  (`veille.pause` in `stt-catalogue.json`, `veille_voix.pause`): `voix/stt`
+  and `voix/voix` go to zero, the Jobs run, the replicas come back in a
+  `finally`. Same ServiceAccount, same Role (`voix/rbac-banc.yaml`). The
+  house's relay falls back by itself meanwhile. The note `pause` is written to
+  `decision-etat.json` before each scale-down: a watch that dies leaves it, and
+  the next run of either bench puts the services back first (the speech bench
+  runs twice a night, this one once).
+- **One bench on the cards at a time.** Both benches take the two cards whole,
+  so each writes a lease to the bucket before it pauses (`cartes-voix.json`:
+  which bench, since when) and empties it after. This bench waits for the
+  speech bench up to `attente_minutes`, then leaves its card Jobs for another
+  night (not red). The speech bench does not wait: a run that finds this bench
+  on the cards measures nothing, and the next run does. A lease older than
+  three hours is a watch that died: nobody's. The bucket has no
+  compare-and-swap: two benches that start within the same second could both
+  take it; their schedules are 45 minutes apart.
+- **Both cards work**: one model per node at a time, so two models are
+  measured at once. A card Job fetches its files itself (the NAS first, then
+  Hugging Face: the CPU's Job ran on another node and kept nothing) and
+  empties its node's cache (`/var/lib/banc-decision`) when it is done.
+- **Whole on the card or not at all.** Before anything is fetched: the files
+  plus `marge_go` (context, buffers) must fit in the memory free at that
+  moment (`reserve_go` is 0: there is no tenant left to keep room for).
+  Otherwise the result is `ne_rentre_pas`. After loading, the memory the card
+  gained and the log's count of layers must say the weights are there, or it
+  is `pas_sur_la_carte` and no time is kept: a time measured half on the CPU
+  is not the card's.
+- **The CPU first, and the guests home before the cards.** The CPU Jobs of
+  the night all run first; luna's guests are back before the speech models
+  are paused, so the pause lasts the card Jobs only (20 minutes a model at
+  most, two at a time) and nothing else loads stella and vega meanwhile.
+- **Catching up.** A model whose CPU measurement is there (`statut` ok) and
+  that these cards have not seen gets its card Job, `par_nuit` a run:
+  tonight's models, those of a night the CUDA image was not out or the speech
+  bench kept the cards, and **those measured on luna's card before
+  2026-12-27** (a `carte` without `carte_noeud` in the state), whose `carte`
+  is replaced. A night with only card Jobs does not touch luna.
+- **Red**: a card Job that fails for a model of the catalogue, or speech
+  models that would not stop. Not fitting is a result; cards held by the
+  speech bench all night are not red either.
+- luna's card (an RTX 3060 Laptop, Frigate's and bge-m3's) is no longer
+  measured on: the watch refuses a card Job on a node outside `carte.noeuds`.
 
 **luna is emptied first.** With something to measure, the watch runs
 `preparer` on luna over SSH (nixos-iac `hosts/luna`, `decision-ctl`, forced
@@ -503,19 +535,22 @@ the results name it (`voisins`). Nothing new: luna is not touched.
 **Where the models are.** The NAS first (`/modeles/gguf/<repo>/`, the chat
 bench's archive and its `max_go`), then Hugging Face. A model of the catalogue
 (`garder`) is copied to the NAS after its run; a discovered one is not. Every
-run ends by emptying luna's cache (`/var/lib/banc-decision`): the node keeps
-nothing, so there is no cleanup to schedule.
+Job ends by emptying its node's cache (`/var/lib/banc-decision`, on luna and
+on the two speech nodes): a node keeps nothing, so there is no cleanup to
+schedule.
 
-State in the bucket: `decision-etat.json`, `decision-index.json`. Red in
-Cronicle: a model of the catalogue without a measurement, a kept model the NAS
-did not take, or luna not prepared.
+State in the bucket: `decision-etat.json`, `decision-index.json`, and the
+lease `cartes-voix.json` shared with the speech bench. Red in Cronicle: a
+model of the catalogue without a measurement, a kept model the NAS did not
+take, luna not prepared, or a guest not back on luna.
 
 **Frigate and bge-m3 live on luna** since 2026-12-25 and stay there during a
 run: they are pods, `preparer` only moves VMs. Measured on 2026-12-25 on vega
 (same Xeon W-2135) just before the move: Frigate's three containers took about
 0.45 core of 12 threads and 2.0 GB of RAM, bge-m3 idle 0.002 core and 0.8 GB.
-The card is theirs first: the bench's card Job fits beside them or does not
-run (above). Times measured from that day on carry that neighbour.
+CPU times measured from that day on carry that neighbour. If one of them is
+back on stella or vega, the pause stops it too for the card Jobs, as for the
+speech bench (`si_pod`).
 
 First figures, by hand, 2026-12-24, luna with its guests still there, 6
 threads, 53 cases:

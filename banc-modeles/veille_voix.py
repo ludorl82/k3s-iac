@@ -4,10 +4,12 @@ Started by Cronicle (« Banc d'essai de la voix »), on its own schedule: it
 shares nothing with the chat bench but the bucket, the NAS and the helpers of
 veille.py. It can run while the chat bench does, and by day.
 
-Measures, on the node whose card is left to the benches (stella), the
-speech-to-text models nobody has measured yet: those of stt-catalogue.json
-first, then what is new on Hugging Face. One Job per model (voix-job.json,
-stt.py inside). Nothing stops for it.
+Measures, on stella, the speech-to-text models nobody has measured yet: those
+of stt-catalogue.json first, then what is new on Hugging Face. One Job per
+model (voix-job.json, stt.py inside). The house's speech models step aside for
+the measurements (« pause » below), and the decision models' bench borrows
+that pause and the same two cards (veille_decision.py): a lease in the bucket
+(cartes-voix.json) keeps the two from measuring at once.
 
 The models and the clips are kept on the NAS and taken from there first, and
 the node's cache cleans itself (voix_cache.py).
@@ -97,6 +99,28 @@ def plan(cat, state, found):
 # --------------------------------------------------------------------------
 
 PAUSE_WAIT_S = 180
+LEASE = "cartes-voix.json"
+
+
+def holder(v, watch, me):
+    """The other bench that holds the speech cards right now, or None. The
+    speech bench and the decision models' (veille_decision.py) both take the
+    two cards whole: the one that starts second must not measure beside the
+    first, nor have its pause undone when the first puts the services back.
+    A lease older than `bail_minutes` is a watch that died: nobody's."""
+    lease = v.s3_read(LEASE, {})
+    if lease.get("banc") in (None, me):
+        return None
+    age = dt.datetime.now(dt.timezone.utc) - dt.datetime.fromisoformat(lease["date"])
+    return lease["banc"] if age < dt.timedelta(minutes=watch.get("bail_minutes", 180)) else None
+
+
+def take(v, me):
+    v.s3_write(LEASE, {"banc": me, "date": dt.datetime.now(dt.timezone.utc).isoformat(timespec="seconds")})
+
+
+def release(v):
+    v.s3_write(LEASE, {})
 
 
 def scale(v, target, replicas=None):
@@ -121,12 +145,13 @@ def holds_a_speech_card(v, watch, target):
     return any(p["spec"].get("nodeName") in watch["noeuds_permis"] for p in pods)
 
 
-def pause(v, watch, state):
+def pause(v, watch, state, state_key="voix-etat.json"):
     """Frees the cards before the measurements: every service of `pause` (the
     house's speech models on the speech nodes) goes to zero. Written to the
     state first, service by service, so that a watch that dies leaves a note
     the next run acts on. An error here stops the run: measuring next to one
-    of them would say « does not fit » wrongly."""
+    of them would say « does not fit » wrongly. `state` and `state_key`: the
+    state of the bench that pauses, and where it lives in the bucket."""
     note = {}
     for target in watch.get("pause") or []:
         name = f"{target['namespace']}/{target['deployment']}"
@@ -137,22 +162,22 @@ def pause(v, watch, state):
             continue                     # already stopped by someone: not ours to restart
         note[name] = wanted
         state["pause"] = {"services": dict(note), "date": v.NOW.isoformat(timespec="seconds")}
-        v.s3_write("voix-etat.json", state)
+        v.s3_write(state_key, state)
         scale(v, target, 0)
     deadline = time.monotonic() + PAUSE_WAIT_S
     for target in watch.get("pause") or []:
         name = f"{target['namespace']}/{target['deployment']}"
         while name in note and scale(v, target)[1]:
             if time.monotonic() > deadline:
-                resume(v, watch, state)
+                resume(v, watch, state, state_key)
                 raise RuntimeError(f"{name} still running after {PAUSE_WAIT_S} s")
             time.sleep(5)
     if note:
-        v.log(f"speech: {', '.join(note)} paused for the measurements")
+        v.log(f"speech cards: {', '.join(note)} paused for the measurements")
     return note
 
 
-def resume(v, watch, state):
+def resume(v, watch, state, state_key="voix-etat.json"):
     """Puts the paused services back, from the note in the state: after the
     measurements, and at the start of a run when the one before died. A note
     from before 2026-12-25 names no service: it was voix/stt."""
@@ -163,9 +188,9 @@ def resume(v, watch, state):
     for name, replicas in services.items():
         namespace, deployment = name.split("/")
         scale(v, {"namespace": namespace, "deployment": deployment}, replicas)
-        v.log(f"speech: {name} back to {replicas}")
+        v.log(f"speech cards: {name} back to {replicas}")
     del state["pause"]
-    v.s3_write("voix-etat.json", state)
+    v.s3_write(state_key, state)
 
 
 def archive():
@@ -226,8 +251,18 @@ def run(v):
     watch = cat["veille"]
     if v.PLAN_ONLY:
         return []
+    other = holder(v, watch, "voix")
+    if other:
+        # Its measurements need the cards whole and the services down: this
+        # run measures nothing and puts nothing back. The next one will.
+        v.log(f"speech: the cards are held by the {other} bench: nothing tonight")
+        return []
     nas = bool(archive()) and v.nas_answers()
     resume(v, watch, state)              # a run that died while the service was paused
+    # The same for the decision bench, which runs once a night: its dead run
+    # would leave the house without its speech models until the next evening.
+    theirs = v.s3_read("decision-etat.json", {})
+    resume(v, watch, theirs, "decision-etat.json")
     if not todo:
         # Every run cleans the node's cache; on quiet weeks, a run for that alone.
         last = state.get("menage", "")
@@ -242,8 +277,9 @@ def run(v):
             v.log("speech: nothing new")
         return []
     index, results = v.s3_read("voix-index.json", []), []
-    pause(v, watch, state)
+    take(v, "voix")
     try:
+        pause(v, watch, state)
         for m in todo:
             job = manifest(m, watch["jeu"], watch["noeud"], v.NOW, nas)
             r = v.run_job_raw(job, "STT-RESULTAT ") or {"modele": m["id"], "depot": m["depot"], "jeu": watch["jeu"],
@@ -261,7 +297,10 @@ def run(v):
             v.s3_write("voix-index.json", index)
             v.s3_write("voix-etat.json", state)
     finally:
-        resume(v, watch, state)
+        try:
+            resume(v, watch, state)
+        finally:
+            release(v)
     v.notify(f"Banc de transcription : {len(results)} modèle{'s' if len(results) > 1 else ''}",
              "\n".join(line(r) for r in results))
     return results

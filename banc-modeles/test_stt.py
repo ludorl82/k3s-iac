@@ -177,8 +177,8 @@ class Run(unittest.TestCase):
     """One run of the watch, with the cluster and the bucket played."""
     NOW = dt.datetime(2026, 12, 24, tzinfo=dt.timezone.utc)
 
-    def watch(self, answers, state=None, plan_only=False, replicas=1, calls=None, elsewhere="luna"):
-        files = {"voix-etat.json": state or {}, "voix-index.json": []}
+    def watch(self, answers, state=None, plan_only=False, replicas=1, calls=None, elsewhere="luna", extra=None):
+        files = {"voix-etat.json": state or {}, "voix-index.json": [], **(extra or {})}
         jobs, sent = [], []
         services = {name: {"spec": {"replicas": replicas}, "status": {"replicas": replicas}}
                     for name in ("voix/stt", "voix/voix", "frigate/frigate", "bge-m3/bge-m3")}
@@ -299,6 +299,26 @@ class Run(unittest.TestCase):
         _, files, jobs, _ = self.watch([], state=state, replicas=0, calls=calls)
         self.assertEqual((calls, jobs), ([("voix/stt", 1), ("voix/voix", 1)], []))
         self.assertNotIn("pause", files["voix-etat.json"])
+
+    def test_the_decision_bench_holds_the_cards(self):
+        cat = veille_voix.catalogue()
+        ok = {"modele": cat["modeles"][0]["id"], "statut": "ok", "wer": 0.07, "delai_median_s": 0.1, "vram_pic_mio": 1024}
+        lease = lambda **age: {"banc": "decision", "date": (dt.datetime.now(dt.timezone.utc) - dt.timedelta(**age)).isoformat()}
+        calls = []                                   # measuring: nothing starts, and a dead note of ours waits too
+        state = {"pause": {"services": {"voix/stt": 1}, "date": "2026-12-27T00:00:00+00:00"}}
+        results, files, jobs, _ = self.watch([dict(ok)], state=state, replicas=0, calls=calls,
+                                             extra={"cartes-voix.json": lease(minutes=10)})
+        self.assertEqual((results, jobs, calls), ([], [], []))
+        self.assertEqual(files["cartes-voix.json"]["banc"], "decision")
+        calls = []                                   # a lease nobody gave back: the cards are free, and given back after
+        _, files, jobs, _ = self.watch([dict(ok), dict(ok)], calls=calls, extra={"cartes-voix.json": lease(hours=4)})
+        self.assertEqual((len(jobs), files["cartes-voix.json"]), (2, {}))
+        calls = []                                   # its run died with the speech models down: put back here
+        theirs = {"mesures": {}, "pause": {"services": {"voix/stt": 1, "voix/voix": 1}, "date": "2026-12-27T06:00:00+00:00"}}
+        state = {"mesures": {veille_voix.key(m, cat["veille"]["jeu"]): {} for m in cat["modeles"]}, "menage": self.NOW.isoformat()}
+        _, files, jobs, _ = self.watch([], state=state, replicas=0, calls=calls, extra={"decision-etat.json": theirs})
+        self.assertEqual((calls, jobs), ([("voix/stt", 1), ("voix/voix", 1)], []))
+        self.assertEqual(files["decision-etat.json"], {"mesures": {}})
 
     def test_the_public_row_is_an_allowlist(self):
         cat = veille_voix.catalogue()

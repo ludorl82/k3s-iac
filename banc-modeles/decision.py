@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""One decision model, measured on the node's CPU or on its card (a Job of
+"""One decision model, measured on a node's CPU or on its card (a Job of
 veille_decision.py; DECISION_CARTE=1 for the card).
 
 A decision model writes no text: llama-server gives it typed questions about
@@ -10,18 +10,19 @@ on one: how often it is right, how long a decision takes, and whether its
 confidence means anything.
 
 On the card (measure_card), the same cases give the time of a decision with
-every layer in video memory. The card is not the bench's: it has tenants
-(Frigate, bge-m3 on luna) that are never paused. So the model goes there only
-when it fits whole in what they leave, less a reserve for them, and a model
-that does not is a result (« ne_rentre_pas »), never a partial offload.
+every layer in video memory. The watch gives it the card of a speech node
+(an RTX 3050 8 GB on stella or vega) with the house's speech models paused,
+so it is normally empty; what is in use on it when the Job starts is counted
+all the same. The model goes there only when it fits whole in what is free,
+and a model that does not is a result (« ne_rentre_pas »), never a partial
+offload. The Job fetches the files itself: the CPU's ran on another node.
 
 The node keeps nothing: a model the catalogue keeps (« garder ») is copied to
 the NAS, then every file under /cache/gguf goes, this run's and what an
-interrupted run left. With DECISION_SUITE=1 the files stay for the card's Job
-that follows, which removes them. One line « DECISION-RESULTAT {json} ».
+interrupted run left. One line « DECISION-RESULTAT {json} ».
 
 Env: DECISION_MODELE (the catalogue entry, JSON), DECISION_THREADS,
-DECISION_MAX_GO (the NAS archive's cap), DECISION_CARTE, DECISION_SUITE,
+DECISION_MAX_GO (the NAS archive's cap), DECISION_CARTE,
 DECISION_CARTE_MARGE_GO and DECISION_CARTE_RESERVE_GO (decision-catalogue.json,
 « carte »). Standard library and banc.py only; llama-server must be in the
 image (/app), and nvidia-smi for the card.
@@ -213,7 +214,7 @@ def measure(model, uses):
 
 
 def measure_card(model, uses):
-    """The same cases with every layer on the card, beside its tenants."""
+    """The same cases with every layer on the card."""
     repo, quant = model["source"].rsplit(":", 1)
     out = {"modele": model["id"], "source": model["source"], "quant": quant, "mode": "carte"}
     files = banc.gguf_files(repo, quant)
@@ -223,8 +224,8 @@ def measure_card(model, uses):
     name, used, total = card()
     out.update(taille_go=round(size / 1e9, 2), carte=name, vram_total_mio=total, vram_voisins_mio=used)
     # Asked before anything is fetched or loaded: the weights, a margin for
-    # the context and the compute buffers, and a reserve the tenants may grow
-    # into while the model is there.
+    # the context and the compute buffers, and a reserve for whoever else
+    # holds the card (0 since the watch pauses them).
     margin = float(os.environ.get("DECISION_CARTE_MARGE_GO", "0.7")) * 1e9
     reserve = float(os.environ.get("DECISION_CARTE_RESERVE_GO", "0.5")) * 1e9
     if size + margin + reserve > (total - used) * MIB:
@@ -260,10 +261,7 @@ def main():
              "serveur": tail(LOG)}
     if on_card:
         r["mode"] = "carte"
-    if os.environ.get("DECISION_SUITE") == "1" and not on_card:   # the card's Job reads them next, then sweeps
-        r["libere_go"] = 0.0
-    else:
-        r["libere_go"] = round(sweep(f"{banc.CACHE}/gguf") / 1e9, 1)
+    r["libere_go"] = round(sweep(f"{banc.CACHE}/gguf") / 1e9, 1)
     print("DECISION-RESULTAT " + json.dumps(r, ensure_ascii=False), flush=True)
     return 0 if r["statut"] != "echec" else 1
 
