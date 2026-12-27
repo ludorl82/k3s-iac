@@ -1,0 +1,19 @@
+# Retain: deleting a PVC leaves its PV and its directory on the NAS.
+# provisioner and parameters are immutable, and every nfs-client PV names this
+# provisioner: do not rename it.
+apiVersion: storage.k8s.io/v1
+kind: StorageClass
+metadata:
+  name: nfs-client
+  labels:
+    app: nfs-subdir-external-provisioner
+    app.kubernetes.io/managed-by: Helm
+    chart: nfs-subdir-external-provisioner-4.0.18
+    heritage: Helm
+    release: nfs-subdir-provisioner
+provisioner: cluster.local/nfs-subdir-provisioner-nfs-subdir-external-provisioner
+parameters:
+  archiveOnDelete: "true"
+allowVolumeExpansion: true
+reclaimPolicy: Retain
+volumeBindingMode: Immediate

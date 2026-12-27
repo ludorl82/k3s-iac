@@ -351,6 +351,16 @@
       "to": "host:bob"
     },
     {
+      "from": "app:nfs-provisioner",
+      "kind": "part-of",
+      "to": "cluster:k3s"
+    },
+    {
+      "from": "workload:nfs-provisioner/nfs-subdir-provisioner-nfs-subdir-external-provisioner",
+      "kind": "part-of",
+      "to": "app:nfs-provisioner"
+    },
+    {
       "from": "app:ntfy",
       "kind": "part-of",
       "to": "cluster:k3s"
@@ -1232,6 +1242,27 @@
         "kind": "Deployment"
       },
       "source": "mots-eveil/repas.yaml"
+    },
+    {
+      "id": "app:nfs-provisioner",
+      "kind": "app",
+      "label": "nfs-provisioner",
+      "layer": "cluster",
+      "meta": {
+        "namespace": "nfs-provisioner",
+        "path": "nfs-provisioner"
+      },
+      "source": "argocd/apps/nfs-provisioner.yaml"
+    },
+    {
+      "id": "workload:nfs-provisioner/nfs-subdir-provisioner-nfs-subdir-external-provisioner",
+      "kind": "workload",
+      "label": "nfs-subdir-provisioner-nfs-subdir-external-provisioner",
+      "layer": "cluster",
+      "meta": {
+        "kind": "Deployment"
+      },
+      "source": "nfs-provisioner/deployment.yaml"
     },
     {
       "id": "app:ntfy",
