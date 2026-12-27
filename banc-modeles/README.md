@@ -5,23 +5,20 @@ run on a gamer's card?** bob has three 12 GB RTX 3060. Each model is
 measured on **one** card (`1x3060`, the gamer's card), on **two** (`2x3060`,
 24 GB, since 2026-12-25) and on all **three** (`3x3060`, 36 GB).
 
-Since 2026-12-18 bob holds a fourth card, an RTX 3050 (8 GB at index 2, then
-6 GB at index 1 since 2026-12-26). The
-configs therefore name their cards (`NVIDIA_VISIBLE_DEVICES` = `0`, `0,3` and
-`0,2,3`)
-instead of `all`, so that `3x3060` stays three 3060s and the numbers stay
-comparable from week to week. The indices follow PCI order: check them with
-`nvidia-smi --query-gpu=index,pci.bus_id,name --format=csv` whenever a card is
-added, moved or removed, and update `catalogue.json` in the same change.
+The configs name their cards by UUID (`CUDA_VISIBLE_DEVICES`; the container is
+given them all, bob's CDI spec naming cards by index only), so they stay
+right whatever else is in the machine: indices follow PCI order and move when a
+card is added or removed. Update `catalogue.json` (`nvidia-smi -L`) when one of
+the three is replaced. From 2026-12-18 to 2026-12-27 bob also held an RTX 3050,
+in no config; until then the configs named indices (`0`, `0,3`, `0,2,3`).
 
 **Only the three EVGA RTX 3060 12 GB are measured** (Ludo, 2026-12-24): the
 results are those of one kind of card. From 2026-12-18 to 2026-12-24 all four
-cards together were a third config, `3x3060-1x3050` (44 GB), for a few models
+cards of then were a third config, `3x3060-1x3050` (44 GB), for a few models
 that named it; it is gone from `catalogue.json`, its rows stay in `index.json`
-and are no longer published. So the bench no longer measures what bob serves
-the chat with (four cards), nor a model that needs more than 34 GB on the
-cards. A config marked `sur_demande` would still be measured only for the
-models that name it.
+and are no longer published. So the bench does not measure a model that needs
+more than 34 GB on the cards. A config marked `sur_demande` would still be
+measured only for the models that name it.
 
 llama.cpp is measured on its **numbered releases** (v1.2.0), one every week or
 two, since 2026-12-24 (Ludo). Until then the bench followed the `bNNNNN` builds,
@@ -31,7 +28,7 @@ On 2026-12-26 the 3060 that was held at 130 W (index 1) moved to the M.2
 adapter (index 2) and is back at 170 W, but it links at x4: `3x3060` was `0,1,3`
 until then, and its rows from before carry that limit.
 
-`2x3060` is `0,3`: the two cards in full slots, before and after that move. A model that names its `configs` is measured on two cards when
+`2x3060` is the two cards in full slots (`17:00` and `b5:00`), before and after that move. A model that names its `configs` is measured on two cards when
 its weights are under that config's `poids_max_go`. That limit, 22.5 GB, is an
 estimate between the two measured ones: correct it when a night says otherwise.
 

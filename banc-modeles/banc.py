@@ -410,13 +410,13 @@ def wait_for_server(timeout):
 
 
 def vram():
-    out = subprocess.run(["nvidia-smi", "--query-gpu=index,memory.used,memory.total",
+    out = subprocess.run(["nvidia-smi", "--query-gpu=index,uuid,memory.used,memory.total",
                           "--format=csv,noheader,nounits"],
                          capture_output=True, text=True, timeout=20).stdout
     cards = {}
     for line in out.strip().splitlines():
-        i, used, total = (x.strip() for x in line.split(","))
-        cards[i] = (int(used), int(total))
+        i, uuid, used, total = (x.strip() for x in line.split(","))
+        cards[i] = (int(used), int(total), uuid)
     return cards
 
 
@@ -425,14 +425,15 @@ class Sampler(threading.Thread):
 
     def __init__(self):
         super().__init__(daemon=True)
-        self.peak, self.total, self.active = {}, {}, True
+        self.peak, self.total, self.uuid, self.active = {}, {}, {}, True
 
     def run(self):
         while self.active:
             try:
-                for i, (used, total) in vram().items():
+                for i, (used, total, uuid) in vram().items():
                     self.peak[i] = max(self.peak.get(i, 0), used)
                     self.total[i] = total
+                    self.uuid[i] = uuid
             except Exception:
                 pass
             time.sleep(1)
@@ -899,7 +900,7 @@ def measure():
     finally:
         sampler.active = False
         time.sleep(1.2)
-        out["vram"] = {"pic_mio": sampler.peak, "total_mio": sampler.total,
+        out["vram"] = {"pic_mio": sampler.peak, "total_mio": sampler.total, "uuid": sampler.uuid,
                        "pic_total_mio": sum(sampler.peak.values())}
         out["duree_s"] = round(time.time() - START, 1)
         result(**out)
