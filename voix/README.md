@@ -11,12 +11,13 @@ together they take 7.9 GB, a card has 8. An arcade someone plays on is in
 | Who plays | The transcription | The voice |
 |---|---|---|
 | nobody | one arcade | the other arcade |
-| one arcade | the other arcade (it outranks the voice there) | stella's RTX 3060 Laptop, next to Frigate and bge-m3 |
-| both | nowhere: the relay asks Google | stella |
+| one arcade | the other arcade (it outranks the voice there) | nowhere: the relay asks Google |
+| both | nowhere: the relay asks Google | nowhere: the relay asks Google |
 
 A move takes about two minutes, during which [the relay](#the-relay) asks
-Google. `frigate/voice-return.yaml` brings the voice back from stella once an
-arcade is free. The figures below were measured where each service ran then
+Google. A pod without a card stays Pending and starts by itself when a game
+ends. Neither service runs on another host's card (Ludo, 2026-12-27: the relay
+and Google are the relief). The figures below were measured where each service ran then
 (vega's RTX 3050 for the voice, stella's RTX 3060 Laptop for the
 transcription); the paths under `/var/lib` are on whichever node runs the pod.
 

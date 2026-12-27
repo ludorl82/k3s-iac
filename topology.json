@@ -146,11 +146,6 @@
       "to": "app:frigate"
     },
     {
-      "from": "workload:frigate/voice-return",
-      "kind": "part-of",
-      "to": "app:frigate"
-    },
-    {
       "from": "workload:frigate/recording-watchdog",
       "kind": "part-of",
       "to": "app:frigate"
@@ -848,16 +843,6 @@
         ]
       },
       "source": "frigate/ingressroute.yaml"
-    },
-    {
-      "id": "workload:frigate/voice-return",
-      "kind": "workload",
-      "label": "voice-return",
-      "layer": "cluster",
-      "meta": {
-        "kind": "CronJob"
-      },
-      "source": "frigate/voice-return.yaml"
     },
     {
       "id": "workload:frigate/recording-watchdog",

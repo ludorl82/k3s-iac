@@ -10,8 +10,9 @@
 # jeu=actif:NoExecute (nixos-iac hosts/luna, arcade-ctl), not tolerated here
 # on purpose: the pod is evicted and takes the other arcade. The voice is
 # there? This pod outranks it (priorityClassName), so the scheduler evicts the
-# voice, which goes to stella. Both arcades in game mode: Pending until a
-# game ends, and the relay (relais.yaml) asks Google meanwhile.
+# voice, which waits (Pending) for a free arcade while the relay asks Google
+# for it. Both arcades in game mode: Pending until a game ends, and the relay
+# (relais.yaml) asks Google meanwhile.
 # Before: on stella's card, alone (2026-12-24 to the re-deal of the cards).
 apiVersion: scheduling.k8s.io/v1
 kind: PriorityClass
@@ -21,7 +22,7 @@ value: 1000
 globalDefault: false
 description: >-
   The house's transcription: when game mode leaves one arcade card, it takes
-  it from the voice, which has stella's card to fall back on.
+  it from the voice, which the relay hands to Google meanwhile.
 ---
 apiVersion: apps/v1
 kind: Deployment
