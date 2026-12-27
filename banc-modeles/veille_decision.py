@@ -28,12 +28,19 @@ two phases:
    is owed its card Job: tonight's, those of a night without the CUDA
    image, and those measured on luna's card before 2026-12-27.
 
+The set of the day (« jour » in the catalogue): besides the fixed cases, the
+watch reads decision-jour/<day>.json in the bucket, cases somebody or
+something else wrote that day, and asks them of every catalogue model these
+cards measured, in the same pause. Kept apart (decision-jour-index.json): a
+new set never makes the fixed cases be asked again.
+
 State in the bench's bucket: decision-etat.json (what was tried) and
 decision-index.json (every result).
 
 `python3 veille_decision.py` is a run of the watch; `--plan` tells what it
 would measure, without writing, moving or starting anything.
 """
+import contextlib
 import datetime as dt
 import hashlib
 import json
@@ -124,15 +131,19 @@ def card_owed(cat, state, version):
     return owed
 
 
-def manifest(model, version, cat, now, nas=False, card=None):
+def manifest(model, version, cat, now, nas=False, card=None, day=None):
     """The Job of one model. `nas`: mount the archive; only when the NAS
     answers, a pod whose NFS server is down never starts. `card`: the node
-    whose card measures it (one of « carte.noeuds »); None is the CPU's Job."""
+    whose card measures it (one of « carte.noeuds »); None is the CPU's Job.
+    `day`: a set of the day (daily_set); its cases are asked in place of the
+    catalogue's, on a card only."""
     watch, arch = cat["veille"], archive() or {}
     on_card = watch.get("carte") or {}
     if card and card not in on_card["noeuds"]:
         raise ValueError(f"decision bench: no card Job on {card!r}, only {', '.join(on_card['noeuds'])}")
-    digest = hashlib.sha1(f"{key(model, version, cat)}|{card}|{now.isoformat()}".encode()).hexdigest()[:8]
+    if day and not card:
+        raise ValueError("decision bench: the set of the day is asked on a card only")
+    digest = hashlib.sha1(f"{key(model, version, cat)}|{card}|{(day or {}).get('date')}|{now.isoformat()}".encode()).hexdigest()[:8]
     volumes = [{"name": "cache", "hostPath": {"path": watch["cache"], "type": "DirectoryOrCreate"}},
                {"name": "scripts", "configMap": {"name": "banc-scripts"}}]
     mounts = [{"name": "cache", "mountPath": "/cache"}, {"name": "scripts", "mountPath": "/banc", "readOnly": True}]
@@ -148,7 +159,13 @@ def manifest(model, version, cat, now, nas=False, card=None):
         env.update(DECISION_CARTE="1", DECISION_CARTE_MARGE_GO=str(on_card["marge_go"]),
                    DECISION_CARTE_RESERVE_GO=str(on_card["reserve_go"]),
                    NVIDIA_VISIBLE_DEVICES="all", NVIDIA_DRIVER_CAPABILITIES="compute,utility")
+    if day:
+        # The cases travel in the Job: only the watch reads the bucket.
+        env["DECISION_JOUR"] = json.dumps(day["usages"], ensure_ascii=False)
     minutes = on_card.get("minutes", watch["minutes"]) if card else model.get("minutes", watch["minutes"])
+    if day:
+        minutes = watch["jour"]["minutes"]
+    mode = "decision-jour" if day else "decision-carte" if card else "decision"
     pod = {"nodeSelector": {"kubernetes.io/hostname": card or watch["noeud"]}, "restartPolicy": "Never",
            "automountServiceAccountToken": False, "volumes": volumes,
            "containers": [{"name": "decision", "image": (on_card if card else watch)["image"].format(version=version),
@@ -161,7 +178,7 @@ def manifest(model, version, cat, now, nas=False, card=None):
         pod["runtimeClassName"] = "nvidia-cdi"                # frigate/runtimeclass.yaml
     return {"apiVersion": "batch/v1", "kind": "Job",
             "metadata": {"name": f"decision-{now:%m%d}-{digest}", "namespace": "banc-modeles",
-                         "labels": {"app": "banc-modeles", "banc/mode": "decision-carte" if card else "decision"}},
+                         "labels": {"app": "banc-modeles", "banc/mode": mode}},
             "spec": {"backoffLimit": 0, "activeDeadlineSeconds": minutes * 60, "ttlSecondsAfterFinished": 172800,
                      "template": {"metadata": {"labels": {"app": "banc-modeles"}}, "spec": pod}}}
 
@@ -215,6 +232,59 @@ def bring_back(moved, peers, log, run=subprocess.run):
         if p is None or p.returncode != 0:
             left.append(vm)
     return left
+
+
+def daily_cases(cat, raw):
+    """The cases of a set of the day that the catalogue can ask: a copy of
+    each use (its question, its criteria) with the day's cases in place of
+    its own. A case of an unknown use, without a text, too long, or whose
+    answer the question does not allow is dropped; the count is cut at
+    « max_cas ». Returns (uses, dropped)."""
+    rules, uses, kept, dropped = cat["veille"]["jour"], {u["id"]: u for u in cat["questions"]["usages"]}, {}, 0
+    cases = raw.get("cas") if isinstance(raw, dict) else None
+    for case in cases if isinstance(cases, list) else []:
+        use = uses.get(case.get("usage")) if isinstance(case, dict) else None
+        text, expected = (case.get("etat"), case.get("attendu")) if use else (None, None)
+        allowed = isinstance(expected, bool) if use and use["type"] == "noul" else use and expected in (use.get("criteria") or {})
+        if (not use or not isinstance(text, str) or not text.strip() or len(text) > rules["etat_max"] or not allowed
+                or sum(len(c) for c in kept.values()) >= rules["max_cas"]):
+            dropped += 1
+            continue
+        kept.setdefault(use["id"], []).append({"etat": text, "attendu": expected})
+    return [dict(uses[name], cas=kept[name]) for name in uses if name in kept], dropped
+
+
+def daily_set(v, cat, state):
+    """The newest set of the day the bucket holds, at most « age_max_jours »
+    old: {date, source, usages, cas} or None. A set with fewer than
+    « min_cas » good cases says nothing and is left alone. One whose every
+    model is done is still returned: daily_models says what is left."""
+    rules = cat["veille"]["jour"]
+    for back in range(rules["age_max_jours"] + 1):
+        date = (v.NOW - dt.timedelta(days=back)).strftime("%Y-%m-%d")
+        raw = v.s3_read(f"{rules['prefixe']}{date}.json", None)
+        if raw is None:
+            continue
+        uses, dropped = daily_cases(cat, raw)
+        count = sum(len(u["cas"]) for u in uses)
+        if dropped:
+            v.log(f"decision, set of {date}: {dropped} case(s) dropped (unknown use, answer the question does not allow, too long, or past the cap)")
+        if count < rules["min_cas"]:
+            v.log(f"decision, set of {date}: {count} good case(s), fewer than {rules['min_cas']}: not asked")
+            return None
+        return {"date": date, "source": str(raw.get("source", ""))[:80], "usages": uses, "cas": count}
+    return None
+
+
+def daily_models(cat, state, version, day):
+    """The catalogue's models the set of the day is still owed to: those
+    these cards measured whole on the fixed cases (a model that does not fit
+    is not asked every night), less those already asked this set."""
+    nodes, done = cat["veille"]["carte"]["noeuds"], state.get("jour", {}).get(day["date"], {})
+    measured = state.get("mesures", {})
+    return [m for m in cat["modeles"]
+            if (measured.get(key(m, version, cat)) or {}).get("carte") == "ok"
+            and measured[key(m, version, cat)].get("carte_noeud") in nodes and m["id"] not in done]
 
 
 def wait_for_cards(v, speech, minutes):
@@ -312,11 +382,15 @@ def run(v):
         v.log(f"decision, planned: {m['id']} ({m['source']}, llama.cpp {version})")
     for m in (card_owed(cat, state, version) if on_card else []):
         v.log(f"decision, owed its card Job: {m['id']} ({m['source']}, llama.cpp {version})")
+    day = daily_set(v, cat, state) if on_card and watch.get("jour") else None
+    if day:
+        v.log(f"decision, set of {day['date']} ({day['cas']} cases, {day['source'] or 'no source named'}): "
+              f"owed to {', '.join(m['id'] for m in daily_models(cat, state, version, day)) or 'nobody'}")
     if v.PLAN_ONLY:
         return []
     if state.get("pause") and not veille_voix.holder(v, speech, "decision"):
         veille_voix.resume(v, speech, state, STATE)     # a run that died while the speech models were paused
-    if not todo and not (on_card and card_owed(cat, state, version)):
+    if not todo and not (on_card and card_owed(cat, state, version)) and not (day and daily_models(cat, state, version, day)):
         v.log(f"decision: nothing new: {watch['noeud']} and the cards are not touched")
         return []
     nas = bool(archive()) and v.nas_answers()
@@ -324,15 +398,27 @@ def run(v):
     nothing = {"statut": "echec", "erreur": "aucun résultat dans le journal"}
     if todo:
         results += cpu_phase(v, cat, version, todo, state, index, nas, nothing)
+    asked = []
     if on_card:
         owed = card_owed(cat, state, version)[:watch["par_nuit"]]
-        if owed:
-            card_phase(v, cat, speech, version, owed, state, index, results, nas, nothing)
+        # Before the pause: is there anything for the cards at all? The fixed
+        # cases first; the set of the day is asked of what they left measured.
+        if owed or (day and daily_models(cat, state, version, day)):
+            if not wait_for_cards(v, speech, on_card["attente_minutes"]):
+                v.log("decision: the cards are still held by the speech bench: the card Jobs wait for another night")
+            else:
+                with cards(v, speech, state):
+                    if owed:
+                        card_phase(v, cat, version, owed, state, index, results, nas, nothing)
+                    if day:
+                        asked = daily_phase(v, cat, version, day, state, nas, nothing)
     if results:
         count = len([r for r in results if r.get("modele") != watch["noeud"]])
         v.notify(f"Banc de décision : {count} modèle{'s' if count > 1 else ''}",
                  "\n".join(line(r) for r in results))
-    return results
+    if asked:
+        v.notify(f"Banc de décision, jeu du {day['date']} : {day['cas']} cas", "\n".join(daily_line(r) for r in asked))
+    return results + asked
 
 
 def cpu_phase(v, cat, version, todo, state, index, nas, nothing):
@@ -370,35 +456,14 @@ def cpu_phase(v, cat, version, todo, state, index, nas, nothing):
     return results
 
 
-def card_phase(v, cat, speech, version, owed, state, index, results, nas, nothing):
-    """The card Jobs, on the speech nodes' cards, the house's speech models
-    paused meanwhile. The card's figures go on the row the CPU wrote: one row
-    a model, an engine and a set of questions. Adds to `results` the rows
-    that were not there."""
-    on_card = cat["veille"]["carte"]
-    if not wait_for_cards(v, speech, on_card["attente_minutes"]):
-        v.log("decision: the cards are still held by the speech bench: the card Jobs wait for another night")
-        return
+@contextlib.contextmanager
+def cards(v, speech, state):
+    """The two speech cards are the bench's inside: the lease is taken, the
+    house's speech models are paused, and both are undone whatever happens."""
     veille_voix.take(v, "decision")
     try:
         veille_voix.pause(v, speech, state, STATE)
-        job = lambda m, node: v.run_job_raw(manifest(m, version, cat, v.NOW, nas, card=node), "DECISION-RESULTAT ")
-        for m, node, c in card_jobs(v, owed, on_card["noeuds"], job):
-            c = c or dict(nothing)
-            c.update(date=v.NOW.isoformat(timespec="seconds"), noeud=node)
-            row = next((x for x in reversed(index) if (x.get("modele"), x.get("source"), x.get("version"), x.get("questions"))
-                        == (m["id"], m["source"], version, cat["questions"]["version"])), None)
-            if row is None:                           # a discovery whose row is gone: the state alone remembered it
-                row = {"modele": m["id"], "source": m["source"], "statut": "ok", "version": version,
-                       "noeud": cat["veille"]["noeud"], "questions": cat["questions"]["version"]}
-                index.append(row)
-            row["carte"] = c
-            v.log(f"decision: {line(row)}")
-            state["mesures"][key(m, version, cat)].update(carte=c.get("statut"), carte_noeud=node)
-            if not any(r is row for r in results):
-                results.append(row)
-            v.s3_write("decision-index.json", index)
-            v.s3_write(STATE, state)
+        yield
     finally:
         try:
             veille_voix.resume(v, speech, state, STATE)
@@ -406,12 +471,70 @@ def card_phase(v, cat, speech, version, owed, state, index, results, nas, nothin
             veille_voix.release(v)
 
 
+def card_phase(v, cat, version, owed, state, index, results, nas, nothing):
+    """The card Jobs of the fixed cases, on the speech nodes' cards. The
+    card's figures go on the row the CPU wrote: one row a model, an engine
+    and a set of questions. Adds to `results` the rows that were not there."""
+    job = lambda m, node: v.run_job_raw(manifest(m, version, cat, v.NOW, nas, card=node), "DECISION-RESULTAT ")
+    for m, node, c in card_jobs(v, owed, cat["veille"]["carte"]["noeuds"], job):
+        c = c or dict(nothing)
+        c.update(date=v.NOW.isoformat(timespec="seconds"), noeud=node)
+        row = next((x for x in reversed(index) if (x.get("modele"), x.get("source"), x.get("version"), x.get("questions"))
+                    == (m["id"], m["source"], version, cat["questions"]["version"])), None)
+        if row is None:                           # a discovery whose row is gone: the state alone remembered it
+            row = {"modele": m["id"], "source": m["source"], "statut": "ok", "version": version,
+                   "noeud": cat["veille"]["noeud"], "questions": cat["questions"]["version"]}
+            index.append(row)
+        row["carte"] = c
+        v.log(f"decision: {line(row)}")
+        state["mesures"][key(m, version, cat)].update(carte=c.get("statut"), carte_noeud=node)
+        if not any(r is row for r in results):
+            results.append(row)
+        v.s3_write("decision-index.json", index)
+        v.s3_write(STATE, state)
+
+
+def daily_line(r):
+    """One model on the set of the day, the way it is read on a phone."""
+    if r.get("statut") != "ok":
+        return f"{r['modele']} : {r.get('statut')} {str(r.get('erreur', ''))[:90]}".rstrip()
+    all_ = r["usages"]["tout"]
+    return f"{r['modele']} : {all_['justes']} justes sur {all_['cas']}, {all_['ms_median']} ms"
+
+
+def daily_phase(v, cat, version, day, state, nas, nothing):
+    """The set of the day, asked of every model it is owed to, on the cards
+    the watch already holds. One row a model and a day in
+    decision-jour-index.json, apart from the fixed cases' index; the state
+    remembers who was asked, so a run that dies asks only the rest."""
+    models = daily_models(cat, state, version, day)
+    if not models:
+        return []
+    index, rows = v.s3_read("decision-jour-index.json", []), []
+    job = lambda m, node: v.run_job_raw(manifest(m, version, cat, v.NOW, nas, card=node, day=day), "DECISION-RESULTAT ")
+    for m, node, r in card_jobs(v, models, cat["veille"]["carte"]["noeuds"], job):
+        r = r or dict(nothing)
+        r.update(modele=m["id"], source=m["source"], jour=day["date"], jeu=day["source"], version=version, noeud=node,
+                 date=v.NOW.isoformat(timespec="seconds"))
+        v.log(f"decision, set of {day['date']}: {daily_line(r)}")
+        days = state.setdefault("jour", {})
+        days.setdefault(day["date"], {})[m["id"]] = r.get("statut")
+        for old in sorted(days)[:-cat["veille"]["jour"]["memoire_jours"]]:
+            del days[old]
+        index.append(r)
+        rows.append(r)
+        v.s3_write("decision-jour-index.json", index)
+        v.s3_write(STATE, state)
+    return rows
+
+
 def failed(results):
     """Red in Cronicle: a model of the catalogue that gave no measurement, a
     kept model the NAS did not take, a card measurement that failed (one that
     does not fit is a result), a node that could not be prepared, or a
     guest that did not come back. Cards the speech bench held all night
-    are not: the card Jobs stay owed. A
+    are not: the card Jobs stay owed. A Job of the set of the day that
+    fails is red too; a day without a set is not. A
     model found on Hugging Face that does not load is a result."""
     return [r["modele"] for r in results
             if (r.get("statut") == "echec" or r.get("archive_erreur") or (r.get("carte") or {}).get("statut") == "echec")

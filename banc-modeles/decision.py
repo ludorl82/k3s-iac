@@ -22,7 +22,8 @@ the NAS, then every file under /cache/gguf goes, this run's and what an
 interrupted run left. One line « DECISION-RESULTAT {json} ».
 
 Env: DECISION_MODELE (the catalogue entry, JSON), DECISION_THREADS,
-DECISION_MAX_GO (the NAS archive's cap), DECISION_CARTE,
+DECISION_MAX_GO (the NAS archive's cap), DECISION_CARTE, DECISION_JOUR (the
+uses of a set of the day, with its cases, in place of the catalogue's),
 DECISION_CARTE_MARGE_GO and DECISION_CARTE_RESERVE_GO (decision-catalogue.json,
 « carte »). Standard library and banc.py only; llama-server must be in the
 image (/app), and nvidia-smi for the card.
@@ -255,7 +256,10 @@ def main():
     model = json.loads(os.environ["DECISION_MODELE"])
     on_card = os.environ.get("DECISION_CARTE") == "1"
     try:
-        r = (measure_card if on_card else measure)(model, catalogue()["questions"]["usages"])
+        # The set of the day comes with the Job (the watch read it in the
+        # bucket); otherwise the catalogue's own cases.
+        uses = json.loads(os.environ["DECISION_JOUR"]) if os.environ.get("DECISION_JOUR") else catalogue()["questions"]["usages"]
+        r = (measure_card if on_card else measure)(model, uses)
     except Exception as e:
         r = {"modele": model["id"], "source": model.get("source"), "statut": "echec", "erreur": repr(e)[:300],
              "serveur": tail(LOG)}

@@ -522,6 +522,37 @@ decision, right answers, video memory taken, and the node.
 - luna's card (an RTX 3060 Laptop, Frigate's and bge-m3's) is no longer
   measured on: the watch refuses a card Job on a node outside `carte.noeuds`.
 
+**The set of the day** (`veille.jour` in the catalogue; Ludo, 2026-12-27).
+The fixed cases are a handful written once by one person. Besides them, the
+watch asks a second set that changes every day:
+
+- **Where it comes from**: a file in the bench's bucket,
+  `decision-jour/<AAAA-MM-JJ>.json`:
+  `{"source": "who wrote it", "cas": [{"usage": "verdict", "etat": "…", "attendu": true}]}`.
+  `usage` is an id of `questions.usages`: the question and its criteria stay
+  the catalogue's, only the cases are the day's. **Nothing writes that file
+  yet**: this is the bench's half. By hand:
+  `aws s3 cp cas.json s3://banc-modeles-telepitpit-com/decision-jour/$(date -u +%F).json`.
+- **What is asked**: the newest file, at most `age_max_jours` old, once. Each
+  case is checked (a known use, a text, an answer the question allows, a
+  length); a bad one is dropped and counted in the log. Fewer than `min_cas`
+  good cases say nothing: the set is not asked.
+- **Of whom**: every catalogue model these cards measured whole on the fixed
+  cases (`carte` ok). A model that does not fit is not tried every night.
+- **Where**: on the cards of stella and vega, in the same pause as the card
+  Jobs of the fixed cases, right after them. So the house's speech models are
+  paused **every night a new set is there**, for the time of one short Job a
+  model, two at a time. The cases travel in the Job (`DECISION_JOUR`): only
+  the watch reads the bucket.
+- **Kept apart**: one row a model and a day in `decision-jour-index.json`.
+  `questions.version` does not move and no fixed case is asked again. A
+  model's score on one day says little (the day may be easy); the mean over
+  many days is the figure to read.
+- **Private**: the cases describe the lab. They live in the bucket, never in
+  this repository, and nothing of them is published.
+- **Red**: a Job of the set that fails for a model. A day without a set is
+  not, and neither is a set too small to ask.
+
 **luna is emptied first.** With something to measure, the watch runs
 `preparer` on luna over SSH (nixos-iac `hosts/luna`, `decision-ctl`, forced
 command of the bench's key): the arcades are shut down, every other guest
@@ -539,7 +570,8 @@ Job ends by emptying its node's cache (`/var/lib/banc-decision`, on luna and
 on the two speech nodes): a node keeps nothing, so there is no cleanup to
 schedule.
 
-State in the bucket: `decision-etat.json`, `decision-index.json`, and the
+State in the bucket: `decision-etat.json`, `decision-index.json`,
+`decision-jour-index.json` (the sets of the day), and the
 lease `cartes-voix.json` shared with the speech bench. Red in Cronicle: a
 model of the catalogue without a measurement, a kept model the NAS did not
 take, luna not prepared, or a guest not back on luna.
