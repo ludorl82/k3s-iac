@@ -1,0 +1,69 @@
+# The provisioner behind the nfs-client StorageClass (the NAS, /k8s).
+# Installed by hand with Helm on 2026-07-18 (chart 4.0.18) and tracked here
+# since 2026-12-27: this file is the live object, plus ENABLE_LEADER_ELECTION.
+# Names and labels stay the chart's, so Argo CD adopts the objects in place;
+# do not `helm upgrade` this release any more.
+#
+# It only creates and deletes volumes. Mounted ones do not go through it: when
+# it is down, running pods keep their data and only new PVCs wait.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: nfs-subdir-provisioner-nfs-subdir-external-provisioner
+  namespace: nfs-provisioner
+  labels:
+    app: nfs-subdir-external-provisioner
+    app.kubernetes.io/managed-by: Helm
+    chart: nfs-subdir-external-provisioner-4.0.18
+    heritage: Helm
+    release: nfs-subdir-provisioner
+spec:
+  replicas: 1
+  # Never two at once: this is what makes the leader election unnecessary.
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app: nfs-subdir-external-provisioner
+      release: nfs-subdir-provisioner
+  template:
+    metadata:
+      labels:
+        app: nfs-subdir-external-provisioner
+        release: nfs-subdir-provisioner
+    spec:
+      serviceAccountName: nfs-subdir-provisioner-nfs-subdir-external-provisioner
+      affinity:
+        nodeAffinity:
+          requiredDuringSchedulingIgnoredDuringExecution:
+            nodeSelectorTerms:
+              - matchExpressions:
+                  - key: node-role.kubernetes.io/control-plane
+                    operator: DoesNotExist
+      containers:
+        - name: nfs-subdir-external-provisioner
+          image: registry.k8s.io/sig-storage/nfs-subdir-external-provisioner:v4.0.2
+          imagePullPolicy: IfNotPresent
+          env:
+            - name: PROVISIONER_NAME
+              value: cluster.local/nfs-subdir-provisioner-nfs-subdir-external-provisioner
+            - name: NFS_SERVER
+              value: 172.16.10.65
+            - name: NFS_PATH
+              value: /k8s
+            # With the election on, the process exits as soon as it cannot
+            # renew its lease. The API server is on aws, behind the home
+            # Internet link: on 2026-12-27 a slow link of a few minutes killed
+            # it twice. One replica has nobody to elect against. It still
+            # exits if the API is away when it STARTS (it reads the server's
+            # version first), and the kubelet retries.
+            - name: ENABLE_LEADER_ELECTION
+              value: "false"
+          volumeMounts:
+            - name: nfs-subdir-external-provisioner-root
+              mountPath: /persistentvolumes
+      volumes:
+        - name: nfs-subdir-external-provisioner-root
+          nfs:
+            server: 172.16.10.65
+            path: /k8s
