@@ -12,15 +12,6 @@
 # In this namespace and not in voix: every pod there is closed to the house
 # (voix/networkpolicy.yaml), the API server included. voix/rbac-return.yaml
 # lets this ServiceAccount in.
-#
-# It replaces return-to-luna (2026-12-25), which brought Frigate and bge-m3
-# back to luna: both are pinned to stella now. Argo CD does not prune, so the
-# old CronJob is kept below, suspended, until it is deleted by hand:
-#   kubectl -n frigate delete cronjob,configmap,role,rolebinding,sa return-to-luna
-#   kubectl -n bge-m3 delete role,rolebinding return-to-luna
-#   kubectl delete clusterrole,clusterrolebinding return-to-luna
-# then remove the tombstone at the end of this file. Left running, it would
-# restart Frigate and bge-m3 every hour: they are no longer on luna.
 apiVersion: v1
 kind: ServiceAccount
 metadata:
@@ -157,29 +148,3 @@ spec:
             - name: scripts
               configMap:
                 name: voice-return
----
-# TOMBSTONE, see the header: the old job, suspended so that it cannot restart
-# Frigate and bge-m3 between the sync and its deletion by hand.
-apiVersion: batch/v1
-kind: CronJob
-metadata:
-  name: return-to-luna
-  namespace: frigate
-spec:
-  schedule: "*/10 * * * *"
-  suspend: true
-  concurrencyPolicy: Forbid
-  successfulJobsHistoryLimit: 1
-  failedJobsHistoryLimit: 1
-  jobTemplate:
-    spec:
-      backoffLimit: 0
-      activeDeadlineSeconds: 120
-      template:
-        spec:
-          restartPolicy: Never
-          serviceAccountName: return-to-luna
-          containers:
-            - name: return
-              image: python:3.15-alpine
-              command: ["python3", "-c", "print('return-to-luna is retired: delete this CronJob')"]

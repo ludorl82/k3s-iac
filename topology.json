@@ -151,11 +151,6 @@
       "to": "app:frigate"
     },
     {
-      "from": "workload:frigate/return-to-luna",
-      "kind": "part-of",
-      "to": "app:frigate"
-    },
-    {
       "from": "workload:frigate/recording-watchdog",
       "kind": "part-of",
       "to": "app:frigate"
@@ -858,16 +853,6 @@
       "id": "workload:frigate/voice-return",
       "kind": "workload",
       "label": "voice-return",
-      "layer": "cluster",
-      "meta": {
-        "kind": "CronJob"
-      },
-      "source": "frigate/voice-return.yaml"
-    },
-    {
-      "id": "workload:frigate/return-to-luna",
-      "kind": "workload",
-      "label": "return-to-luna",
       "layer": "cluster",
       "meta": {
         "kind": "CronJob"
