@@ -450,7 +450,8 @@ English.
 A decision model writes no text: llama-server (v1.2.0 and later) gives it
 typed questions about a « state » through `POST /v1/systemone` and returns
 probabilities. The chat bench cannot measure one (501 on a chat request), so
-they have a bench of their own, **on luna's CPU, at night**.
+they have a bench of their own, **on luna, at night**: on its CPU, then on its
+card.
 
 - `decision-catalogue.json`: the models, the watch's settings, and the cases
   (`questions`), written from uses in the lab: routing a voice command,
@@ -466,6 +467,28 @@ they have a bench of their own, **on luna's CPU, at night**.
   `ghcr.io/ggml-org/llama.cpp:full-<version>` (python and `/app/llama-server`).
   Per use: right answers, median time of a decision, mean probability given to
   right and to wrong answers.
+
+**Two Jobs a model: the CPU, then the card** (`veille.carte` in the
+catalogue). The second Job asks the same cases with every layer on luna's
+card (image `full-cuda-<version>`, `-ngl 999`) and its result is the `carte`
+of the model's row: time of a decision, right answers, video memory taken.
+
+- **The card is Frigate's and bge-m3's, and they are never paused**, moved nor
+  scaled: the Job asks for no `nvidia.com/gpu`, like them, and takes the memory
+  they leave. While it asks its cases they share the card's compute with it.
+- **Whole on the card or not at all.** Before anything is fetched: the files,
+  plus `marge_go` (context, buffers), plus `reserve_go` left free for the
+  tenants, must fit in the memory free at that moment. Otherwise the result is
+  `ne_rentre_pas`. After loading, the memory the card gained and the log's
+  count of layers must say the weights are there, or it is `pas_sur_la_carte`
+  and no time is kept: a time measured half on the CPU is not the card's.
+- **Catching up.** A model whose CPU measurement is there without a `carte`
+  (measured before 2026-12-27, or on a night the CUDA image was not out) gets
+  its card Job alone, on the row it already has, within `par_nuit`.
+- **Red**: a card Job that fails for a model of the catalogue. Not fitting is a
+  result.
+- The CPU Job leaves the files in the cache for the card's, which empties it;
+  the card's Job runs whatever the CPU's said, for that reason.
 
 **luna is emptied first.** With something to measure, the watch runs
 `preparer` on luna over SSH (nixos-iac `hosts/luna`, `decision-ctl`, forced
@@ -491,8 +514,8 @@ did not take, or luna not prepared.
 run: they are pods, `preparer` only moves VMs. Measured on 2026-12-25 on vega
 (same Xeon W-2135) just before the move: Frigate's three containers took about
 0.45 core of 12 threads and 2.0 GB of RAM, bge-m3 idle 0.002 core and 0.8 GB.
-The card is theirs; the bench stays on the CPU. Times measured from that day on
-carry that neighbour.
+The card is theirs first: the bench's card Job fits beside them or does not
+run (above). Times measured from that day on carry that neighbour.
 
 First figures, by hand, 2026-12-24, luna with its guests still there, 6
 threads, 53 cases:

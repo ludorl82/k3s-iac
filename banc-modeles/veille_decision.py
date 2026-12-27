@@ -2,12 +2,17 @@
 
 Started by Cronicle (« Banc d'essai des modèles de décision »), at night. It
 shares the bucket, the NAS and the helpers of veille.py with the chat bench,
-and nothing else: it measures on luna's CPU, so it may run while the chat
-bench holds bob's cards.
+and nothing else: it measures on luna, so it may run while the chat bench
+holds bob's cards.
 
 Measures the decision models nobody has measured yet with the current
 llama.cpp and the current questions: those of decision-catalogue.json first,
-then one found on Hugging Face. One Job per model (decision.py inside).
+then one found on Hugging Face. Two Jobs per model (decision.py inside): the
+CPU's, then the card's (« carte » in the catalogue), which gives the time of
+a decision on luna's card. That card is Frigate's and bge-m3's: they are not
+paused, moved nor scaled, the Job only takes the memory they leave, and a
+model that does not fit there whole is a result. A model measured before the
+card was, or on a night without the CUDA image, gets its card Job alone.
 
 Before the first Job, luna is emptied (nixos-iac hosts/luna, decision-ctl
 « preparer »): the arcades are shut down and every other guest moves to
@@ -90,11 +95,27 @@ def plan(cat, state, found, version):
     return [m for m in cat["modeles"] + found if key(m, version, cat) not in done][:cat["veille"]["par_nuit"]]
 
 
-def manifest(model, version, cat, now, nas=False):
+def card_owed(cat, state, version):
+    """Models whose CPU measurement is there, with this engine and these
+    questions, and that the card has not seen: the catalogue's, and the
+    discovered ones, which only the state remembers."""
+    suffix = f"|{version}|q{cat['questions']['version']}"
+    owed = []
+    for k, m in state.get("mesures", {}).items():
+        if k.endswith(suffix) and m.get("statut") == "ok" and "carte" not in m:
+            ident, source = k.split("|")[:2]
+            owed.append({"id": ident, "source": source})
+    return owed
+
+
+def manifest(model, version, cat, now, nas=False, card=False, then_card=False):
     """The Job of one model. `nas`: mount the archive; only when the NAS
-    answers, a pod whose NFS server is down never starts."""
+    answers, a pod whose NFS server is down never starts. `card`: the Job
+    that measures on the node's card. `then_card`: a CPU Job the card's
+    follows, so it leaves the files in the node's cache."""
     watch, arch = cat["veille"], archive() or {}
-    digest = hashlib.sha1(f"{key(model, version, cat)}|{now.isoformat()}".encode()).hexdigest()[:8]
+    on_card = watch.get("carte") or {}
+    digest = hashlib.sha1(f"{key(model, version, cat)}|{card}|{now.isoformat()}".encode()).hexdigest()[:8]
     volumes = [{"name": "cache", "hostPath": {"path": watch["cache"], "type": "DirectoryOrCreate"}},
                {"name": "scripts", "configMap": {"name": "banc-scripts"}}]
     mounts = [{"name": "cache", "mountPath": "/cache"}, {"name": "scripts", "mountPath": "/banc", "readOnly": True}]
@@ -103,20 +124,30 @@ def manifest(model, version, cat, now, nas=False):
         mounts.append({"name": "archive", "mountPath": "/archive"})
     env = {"DECISION_MODELE": json.dumps(model, ensure_ascii=False), "DECISION_THREADS": str(watch["fils"]),
            "DECISION_MAX_GO": str(arch.get("max_go", 0))}
+    if then_card and not card:
+        env["DECISION_SUITE"] = "1"
+    if card:
+        # No nvidia.com/gpu request, like every pod on that card: it is
+        # shared, and asking for it whole would wait for its tenants to leave.
+        env.update(DECISION_CARTE="1", DECISION_CARTE_MARGE_GO=str(on_card["marge_go"]),
+                   DECISION_CARTE_RESERVE_GO=str(on_card["reserve_go"]),
+                   NVIDIA_VISIBLE_DEVICES="all", NVIDIA_DRIVER_CAPABILITIES="compute,utility")
+    minutes = on_card.get("minutes", watch["minutes"]) if card else model.get("minutes", watch["minutes"])
+    pod = {"nodeSelector": {"kubernetes.io/hostname": watch["noeud"]}, "restartPolicy": "Never",
+           "automountServiceAccountToken": False, "volumes": volumes,
+           "containers": [{"name": "decision", "image": (on_card if card else watch)["image"].format(version=version),
+                           "command": ["python3", "-u", "/banc/decision.py"],
+                           "env": [{"name": k, "value": v} for k, v in env.items()],
+                           "volumeMounts": mounts,
+                           # The node is the bench's for the night: its cores, no ceiling.
+                           "resources": {"requests": {"cpu": "1" if card else str(watch["fils"]), "memory": "2Gi"}}}]}
+    if card:
+        pod["runtimeClassName"] = "nvidia-cdi"                # frigate/runtimeclass.yaml
     return {"apiVersion": "batch/v1", "kind": "Job",
             "metadata": {"name": f"decision-{now:%m%d}-{digest}", "namespace": "banc-modeles",
-                         "labels": {"app": "banc-modeles", "banc/mode": "decision"}},
-            "spec": {"backoffLimit": 0, "activeDeadlineSeconds": model.get("minutes", watch["minutes"]) * 60,
-                     "ttlSecondsAfterFinished": 172800,
-                     "template": {"metadata": {"labels": {"app": "banc-modeles"}}, "spec": {
-                         "nodeSelector": {"kubernetes.io/hostname": watch["noeud"]}, "restartPolicy": "Never",
-                         "automountServiceAccountToken": False, "volumes": volumes,
-                         "containers": [{"name": "decision", "image": watch["image"].format(version=version),
-                                         "command": ["python3", "-u", "/banc/decision.py"],
-                                         "env": [{"name": k, "value": v} for k, v in env.items()],
-                                         "volumeMounts": mounts,
-                                         # The node is the bench's for the night: its cores, no ceiling.
-                                         "resources": {"requests": {"cpu": str(watch["fils"]), "memory": "2Gi"}}}]}}}}
+                         "labels": {"app": "banc-modeles", "banc/mode": "decision-carte" if card else "decision"}},
+            "spec": {"backoffLimit": 0, "activeDeadlineSeconds": minutes * 60, "ttlSecondsAfterFinished": 172800,
+                     "template": {"metadata": {"labels": {"app": "banc-modeles"}}, "spec": pod}}}
 
 
 class Busy(RuntimeError):
@@ -170,13 +201,25 @@ def bring_back(moved, peers, log, run=subprocess.run):
     return left
 
 
+def card_words(c):
+    """The card's half of a line; nothing when the card was not asked."""
+    if not c:
+        return ""
+    if c.get("statut") != "ok":
+        return f" ; carte : {c.get('statut')} {str(c.get('erreur', ''))[:60]}".rstrip()
+    all_ = c["usages"]["tout"]
+    return f" ; carte : {all_['justes']} justes, {all_['ms_median']} ms"
+
+
 def line(r):
     """One result, the way it is read on a phone."""
     if r.get("statut") != "ok":
-        return f"{r['modele']} : {r.get('statut')} {str(r.get('erreur', ''))[:90]}".rstrip()
+        return f"{r['modele']} : {r.get('statut')} {str(r.get('erreur', ''))[:90]}".rstrip() + card_words(r.get("carte"))
+    if "usages" not in r:                                         # a card Job whose CPU row is gone
+        return f"{r['modele']} :{card_words(r.get('carte'))[2:]}"
     all_ = r["usages"]["tout"]
     seconds = f"{all_['ms_median'] / 1000:.1f}".replace(".", ",")  # not the dot of « kev-0.8b »
-    return f"{r['modele']} : {all_['justes']} justes sur {all_['cas']}, {seconds} s par décision"
+    return f"{r['modele']} : {all_['justes']} justes sur {all_['cas']}, {seconds} s par décision" + card_words(r.get("carte"))
 
 
 def run(v):
@@ -196,11 +239,20 @@ def run(v):
         v.log(f"decision: discovery failed: {e!r}")
         found = []
     todo = plan(cat, state, found, version)
+    # The card's image comes out apart from the CPU's, sometimes later: a
+    # night without it measures the CPU, and the card catches up afterwards.
+    on_card = watch.get("carte")
+    if on_card and not v.image_exists(on_card["image"].format(version=version)):
+        v.log(f"decision: no CUDA image for llama.cpp {version}: no card measurement tonight")
+        on_card = None
+    owed = card_owed(cat, state, version)[:max(0, watch["par_nuit"] - len(todo))] if on_card else []
     for m in todo:
         v.log(f"decision, planned: {m['id']} ({m['source']}, llama.cpp {version})")
+    for m in owed:
+        v.log(f"decision, planned, card only: {m['id']} ({m['source']}, llama.cpp {version})")
     if v.PLAN_ONLY:
         return []
-    if not todo:
+    if not todo and not owed:
         v.log(f"decision: nothing new: {watch['noeud']} is not touched")
         return []
     try:
@@ -210,19 +262,48 @@ def run(v):
         return [{"modele": watch["noeud"], "statut": "echec", "erreur": f"préparation : {e}"}]
     nas = bool(archive()) and v.nas_answers()
     index, results = v.s3_read("decision-index.json", []), []
+    nothing = {"statut": "echec", "erreur": "aucun résultat dans le journal"}
+
+    def card_job(m):
+        c = v.run_job_raw(manifest(m, version, cat, v.NOW, nas, card=True), "DECISION-RESULTAT ") or dict(nothing)
+        c["date"] = v.NOW.isoformat(timespec="seconds")
+        return c
+
     try:
         for m in todo:
-            r = v.run_job_raw(manifest(m, version, cat, v.NOW, nas), "DECISION-RESULTAT ") or {
-                "modele": m["id"], "source": m["source"], "statut": "echec", "erreur": "aucun résultat dans le journal"}
+            r = v.run_job_raw(manifest(m, version, cat, v.NOW, nas, then_card=bool(on_card)), "DECISION-RESULTAT ") or {
+                "modele": m["id"], "source": m["source"], **nothing}
             r.update(date=v.NOW.isoformat(timespec="seconds"), version=version, noeud=watch["noeud"],
                      questions=cat["questions"]["version"], voisins=stayed)
+            done = {"date": r["date"], "statut": r.get("statut")}
+            if on_card:
+                # Always, whatever the CPU said: this Job is also the one
+                # that empties the node's cache.
+                r["carte"] = card_job(m)
+                done["carte"] = r["carte"].get("statut")
             v.log(f"decision: {line(r)}")
-            state.setdefault("mesures", {})[key(m, version, cat)] = {"date": r["date"], "statut": r.get("statut")}
+            state.setdefault("mesures", {})[key(m, version, cat)] = done
             if m.get("decouvert"):
                 r["decouvert"] = True
                 state.setdefault("decouverts", {})[m["decouvert"]] = r["date"]
             index.append(r)
             results.append(r)
+            v.s3_write("decision-index.json", index)
+            v.s3_write("decision-etat.json", state)
+        for m in owed:
+            # The card's figures go on the row the CPU wrote: one row a model,
+            # an engine and a set of questions.
+            row = next((x for x in reversed(index) if (x.get("modele"), x.get("source"), x.get("version"), x.get("questions"))
+                        == (m["id"], m["source"], version, cat["questions"]["version"])), None)
+            if row is None:
+                row = {"modele": m["id"], "source": m["source"], "statut": "ok", "version": version,
+                       "noeud": watch["noeud"], "questions": cat["questions"]["version"]}
+                index.append(row)
+            row["carte"] = card_job(m)
+            row["carte"]["voisins"] = stayed
+            v.log(f"decision: {line(row)}")
+            state["mesures"][key(m, version, cat)]["carte"] = row["carte"].get("statut")
+            results.append(row)
             v.s3_write("decision-index.json", index)
             v.s3_write("decision-etat.json", state)
     finally:
@@ -232,18 +313,21 @@ def run(v):
     if left:
         results.append({"modele": watch["noeud"], "statut": "echec",
                         "erreur": f"retour : {', '.join(left)} pas revenu sur {watch['noeud']}"})
-    v.notify(f"Banc de décision : {len(todo)} modèle{'s' if len(todo) > 1 else ''}",
+    count = len(todo) + len(owed)
+    v.notify(f"Banc de décision : {count} modèle{'s' if count > 1 else ''}",
              "\n".join(line(r) for r in results))
     return results
 
 
 def failed(results):
     """Red in Cronicle: a model of the catalogue that gave no measurement, a
-    kept model the NAS did not take, a node that could not be prepared, or a
+    kept model the NAS did not take, a card measurement that failed (one that
+    does not fit is a result), a node that could not be prepared, or a
     guest that did not come back. A
     model found on Hugging Face that does not load is a result."""
     return [r["modele"] for r in results
-            if (r.get("statut") == "echec" or r.get("archive_erreur")) and not r.get("decouvert")]
+            if (r.get("statut") == "echec" or r.get("archive_erreur") or (r.get("carte") or {}).get("statut") == "echec")
+            and not r.get("decouvert")]
 
 
 if __name__ == "__main__":

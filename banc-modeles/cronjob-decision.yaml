@@ -1,6 +1,7 @@
-# The decision models' watch: measures on luna's CPU, at night, the decision
-# models nobody has measured yet (decision-catalogue.json, then what is new
-# on Hugging Face), one disposable Job per model. See README.md, « Decision
+# The decision models' watch: measures on luna, at night, the decision models
+# nobody has measured yet (decision-catalogue.json, then what is new on
+# Hugging Face), two disposable Jobs per model: its CPU, then its card, beside
+# Frigate and bge-m3, which are never paused. See README.md, « Decision
 # models ».
 #
 # Apart from banc-veille on purpose: it does not touch bob. Before the first
@@ -30,9 +31,10 @@ spec:
   jobTemplate:
     spec:
       backoffLimit: 0
-      # Three live moves at most, then six models of 45 minutes at most
-      # (decision-catalogue.json), usually a few minutes each.
-      activeDeadlineSeconds: 18000
+      # Three live moves at most, then six models of 45 minutes at most on
+      # the CPU and 20 on the card (decision-catalogue.json), usually a few
+      # minutes each.
+      activeDeadlineSeconds: 25200
       template:
         spec:
           serviceAccountName: banc-veille
