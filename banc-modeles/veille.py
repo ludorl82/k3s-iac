@@ -357,6 +357,15 @@ def k8s(method, path, body=None, raw=False):
 CACHE_VOLUME = {"name": "cache", "hostPath": {"path": CACHE["chemin"], "type": "Directory"}}
 
 
+def download_limit(cache):
+    """The annotation that caps what a pod receives (the CNI's bandwidth
+    plugin), so a model does not fill the home Internet link: on 2026-12-27
+    two downloads at full speed put it in alarm, and with it the tunnel to
+    the API server. The NAS is not slowed down: the node mounts it, not the
+    pod. The first 600 MB or so pass at full speed."""
+    return {"kubernetes.io/ingress-bandwidth": cache["debit_max"]} if cache.get("debit_max") else {}
+
+
 def named_repos():
     """The Hugging Face repos the catalogue names: kept on bob, archived.
     Not the one-off models (« ponctuel »): see one_offs."""
@@ -503,7 +512,9 @@ def manifest(name, item, mode, file=None):
     return {"apiVersion": "batch/v1", "kind": "Job",
             "metadata": {"name": name, "namespace": NS, "labels": {"app": "banc-modeles", "banc/mode": mode}},
             "spec": {"backoffLimit": 0, "activeDeadlineSeconds": deadline, "ttlSecondsAfterFinished": 172800,
-                     "template": {"metadata": {"labels": {"app": "banc-modeles"}}, "spec": spec}}}
+                     "template": {"metadata": {"labels": {"app": "banc-modeles"},
+                                               "annotations": download_limit(CACHE) if mode == "prefetch" else {}},
+                                  "spec": spec}}}
 
 
 def run_job_raw(job, marker):

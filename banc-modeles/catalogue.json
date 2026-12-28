@@ -119,7 +119,8 @@
     "taille_max_go": 32
   },
   "cache": {
-    "_doc": "The models on bob. A discovered model is deleted after jours_decouvertes; the models named above never are, except a « ponctuel » one: measured once, on the smallest set of cards that holds it, then its file goes the next night. Under libre_min_go, nothing is downloaded. « archive »: NFS copy of the named models, off while null: { \"serveur\": \"…\", \"chemin\": \"/modeles\", \"max_go\": 1000 }.",
+    "_doc": "The models on bob. A discovered model is deleted after jours_decouvertes; the models named above never are, except a « ponctuel » one: measured once, on the smallest set of cards that holds it, then its file goes the next night. Under libre_min_go, nothing is downloaded. « archive »: NFS copy of the named models, off while null: { \"serveur\": \"…\", \"chemin\": \"/modeles\", \"max_go\": 1000 }. « debit_max »: what one bench pod may take from the network, in bits per second (a pod annotation; null = no limit).",
+    "debit_max": "200M",
     "chemin": "/mnt/modeles/banc",
     "jours_decouvertes": 30,
     "libre_min_go": 100,

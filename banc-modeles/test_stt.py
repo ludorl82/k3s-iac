@@ -159,6 +159,7 @@ class Watch(unittest.TestCase):
         self.assertRegex(job["metadata"]["name"], r"^[a-z0-9-]{1,50}$")
         self.assertNotIn("@", json.dumps(job))
         self.assertEqual(len(job["spec"]["template"]["spec"]["volumes"]), 2)       # no NAS unless asked
+        self.assertIn("kubernetes.io/ingress-bandwidth", job["spec"]["template"]["metadata"]["annotations"])
 
     def test_the_nas_is_mounted_only_when_asked_and_cleanup_takes_no_card(self):
         job = veille_voix.manifest({"id": "menage", "revision": ""}, "", "arcade2", self.NOW, nas=True, mode="menage")
