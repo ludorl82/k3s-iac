@@ -265,8 +265,7 @@ def make_plan(state):
                 # 24.7 GB of weights, has no business on a single 3060).
                 if "configs" in model and config["id"] not in model["configs"]:
                     continue
-                # « sur_demande »: only for the models that name it. All four
-                # cards mix a slow 3050 in; not worth a run for every model.
+                # « sur_demande »: only for the models that name it.
                 if config.get("sur_demande") and config["id"] not in model.get("configs", []):
                     continue
                 key = f"{engine}|{version}|{model['id']}|{config['id']}"
@@ -356,6 +355,15 @@ def k8s(method, path, body=None, raw=False):
 # « Directory », not DirectoryOrCreate: with the models' volume not mounted, the
 # job must fail, not download 300 GB onto bob's system disk.
 CACHE_VOLUME = {"name": "cache", "hostPath": {"path": CACHE["chemin"], "type": "Directory"}}
+
+
+def download_limit(cache):
+    """The annotation that caps what a pod receives (the CNI's bandwidth
+    plugin), so a model does not fill the home Internet link: on 2026-12-27
+    two downloads at full speed put it in alarm, and with it the tunnel to
+    the API server. The NAS is not slowed down: the node mounts it, not the
+    pod. The first 600 MB or so pass at full speed."""
+    return {"kubernetes.io/ingress-bandwidth": cache["debit_max"]} if cache.get("debit_max") else {}
 
 
 def named_repos():
@@ -462,7 +470,7 @@ def manifest(name, item, mode, file=None):
     if item.get("contexte"):
         params.update(contexte=item["contexte"], rempli=True)
     gpu = mode == "mesure"
-    cards = config["cartes"] if gpu else "void"
+    cards = config["cartes"]
     server = {"args": ["-m", f"/cache/{file}", "-ngl", "999", "-c", str(params["contexte"]),
                        "--host", "127.0.0.1", "--port", "8080", "--jinja",
                        *item["modele"].get("args_llamacpp", [])], "env": []}
@@ -473,7 +481,13 @@ def manifest(name, item, mode, file=None):
     server.update(name="serveur", image=item["image"], restartPolicy="Always",
                   volumeMounts=[{"name": "cache", "mountPath": "/cache"}],
                   resources={"requests": {"cpu": "1", "memory": "4Gi"}})
-    server["env"].append({"name": "NVIDIA_VISIBLE_DEVICES", "value": cards})
+    # The server's container gets every card and CUDA narrows them: bob's CDI
+    # spec only names cards by index, which moves when a card leaves, so the
+    # set's UUIDs cannot go in NVIDIA_VISIBLE_DEVICES.
+    server["env"].append({"name": "NVIDIA_VISIBLE_DEVICES", "value": "all" if gpu else "void"})
+    if gpu:
+        server["env"] += [{"name": "CUDA_DEVICE_ORDER", "value": "PCI_BUS_ID"},
+                          {"name": "CUDA_VISIBLE_DEVICES", "value": cards}]
     bench = {"name": "banc", "image": "python:3.13-slim", "command": ["python3", "-u", "/banc/banc.py"],
              "env": [{"name": k, "value": v} for k, v in {
                  "BANC_MODE": mode, "BANC_URL": "http://127.0.0.1:8080",
@@ -498,7 +512,9 @@ def manifest(name, item, mode, file=None):
     return {"apiVersion": "batch/v1", "kind": "Job",
             "metadata": {"name": name, "namespace": NS, "labels": {"app": "banc-modeles", "banc/mode": mode}},
             "spec": {"backoffLimit": 0, "activeDeadlineSeconds": deadline, "ttlSecondsAfterFinished": 172800,
-                     "template": {"metadata": {"labels": {"app": "banc-modeles"}}, "spec": spec}}}
+                     "template": {"metadata": {"labels": {"app": "banc-modeles"},
+                                               "annotations": download_limit(CACHE) if mode == "prefetch" else {}},
+                                  "spec": spec}}}
 
 
 def run_job_raw(job, marker):
@@ -607,15 +623,17 @@ def card_split(config, vram):
     """How a run sat on its cards: [[peak, size], ...] in MiB, one pair per
     card of the set, in the set's order. The bench samples every card of bob
     (`vram.pic_mio`, keyed by nvidia-smi's index); the set's `cartes` says
-    which ones ran the model. "all", in the results of before the catalogue
+    which ones ran the model, by UUID (`vram.uuid` gives each index's) or, in
+    the results of before 2026-12-27, by index. "all", in the results of before the catalogue
     named the cards, is every card sampled. None when a card of the set is
     missing."""
     if not isinstance(config, dict) or not isinstance(vram, dict):
         return None
     peaks, sizes = vram.get("pic_mio") or {}, vram.get("total_mio") or {}
     cards = str(config.get("cartes", ""))
+    index = {uuid: i for i, uuid in (vram.get("uuid") or {}).items()}
     out = []
-    for i in sorted(peaks, key=int) if cards == "all" and peaks else cards.split(","):
+    for i in sorted(peaks, key=int) if cards == "all" and peaks else [index.get(c, c) for c in cards.split(",")]:
         pair = [peaks.get(i), sizes.get(i)]
         if not all(isinstance(v, int) and not isinstance(v, bool) for v in pair):
             return None
@@ -850,7 +868,7 @@ SUITES = {"base": "test-base.json", "outils-ha": "test-outils-ha.json",
           "outils-mcp": "test-outils-mcp.json"}
 SUITE_LABELS = {"base": "base", "outils-ha": "outils", "quebecois": "québécois",
                 "nuit-verdicts": "verdicts de nuit", "outils-mcp": "outils MCP"}
-CARD_LABELS = {"1x3060": "1 carte", "2x3060": "2 cartes", "3x3060": "3 cartes", "3x3060-1x3050": "4 cartes"}
+CARD_LABELS = {"1x3060": "1 carte", "2x3060": "2 cartes", "3x3060": "3 cartes"}
 STATUS_LABELS = {"ne_rentre_pas": "n'entre pas", "trop_gros": "trop gros", "echec": "échec",
                  "contexte_trop_grand": "plus que son maximum",
                  "introuvable": "introuvable", "non_supporte": "non pris en charge par le moteur"}

@@ -1,9 +1,20 @@
 # voix: Bob's voice for Home Assistant, made in the house (Ludo chose
 # Qwen3-TTS by ear, 2026-12-23). See README.md.
 #
-# On vega since 2026-12-24, alone on its RTX 3050 (8 GB) since 2026-12-25, when
-# Frigate and bge-m3 went to luna; stella's card is the transcription's
-# (stt-deployment.yaml). First on stella (2026-12-23).
+# On an arcade's RTX 3050 8 GB, and nowhere else (arcade1 or arcade2, luna's
+# gaming guests, k3s nodes that stay on), never the one the transcription
+# holds (stt-deployment.yaml carries the anti-affinity: the two take 7.9 GB
+# together, a card has 8).
+# GAME MODE: an arcade someone plays on carries the taint
+# jeu=actif:NoExecute (nixos-iac hosts/luna, arcade-ctl). This pod does not
+# tolerate it on purpose: it is evicted and starts again on the other arcade
+# when that one is free. The transcription outranks the voice (see there), so
+# with one arcade in game mode the voice has no card: it stays Pending, the
+# relay (relais.yaml) asks Google, and the pod starts by itself when a game
+# ends. No relief on another host's card (Ludo, 2026-12-27: the relay and
+# Google are the relief); stella's card is Frigate's and bge-m3's.
+# Before: stella in relief (2026-12-27, a few hours), on vega (2026-12-24 to
+# the re-deal of the cards), first on stella (2026-12-23).
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -21,8 +32,17 @@ spec:
       labels:
         app: voix
     spec:
-      nodeSelector:
-        kubernetes.io/hostname: vega
+      affinity:
+        nodeAffinity:
+          requiredDuringSchedulingIgnoredDuringExecution:
+            nodeSelectorTerms:
+              - matchExpressions:
+                  - { key: gpu, operator: In, values: [nvidia] }
+                  - { key: kubernetes.io/hostname, operator: In, values: [arcade1, arcade2] }
+      # The arcades are reserved (nixos-iac: dedicated=voix:NoSchedule on both
+      # nodes). Tolerated here; the game-mode taint (jeu) never is.
+      tolerations:
+        - { key: dedicated, operator: Equal, value: voix, effect: NoSchedule }
       runtimeClassName: nvidia-cdi  # frigate/runtimeclass.yaml
       automountServiceAccountToken: false
       enableServiceLinks: false
@@ -69,8 +89,10 @@ spec:
             - { name: NVIDIA_DRIVER_CAPABILITIES, value: "compute,utility" }
           ports:
             # hostPort, not a LoadBalancer: the caller's address arrives intact,
-            # and networkpolicy.yaml lets Home Assistant alone in. HA dials
-            # vega.tptpt.in:10200 (172.16.10.97).
+            # and networkpolicy.yaml lets Home Assistant alone in. Home
+            # Assistant dials the relay (relais.yaml), which finds this pod by
+            # its Service wherever it runs; the host port is for a check by
+            # hand on the node.
             - { name: wyoming, containerPort: 10200, hostPort: 10200 }
           # The port opens once the graphs are built: 15 s after the start.
           startupProbe:

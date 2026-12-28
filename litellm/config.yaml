@@ -6,7 +6,7 @@
 # refuses the connection at once.
 #
 # No database, no cache, no log of the questions, no background health check
-# (each one is a real question, in one of qwen4's two slots).
+# (each one is a real question, in qwen4's one slot).
 model_list:
   - model_name: qwen4
     litellm_params:

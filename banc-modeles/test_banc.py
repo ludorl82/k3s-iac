@@ -76,6 +76,19 @@ class Quantization(unittest.TestCase):
                              ({}, self.VRAM), ({"cartes": "0"}, {"pic_mio": {"0": 1.5}, "total_mio": {"0": 12288}})):
             self.assertIsNone(veille.card_split(config, vram))
 
+    def test_the_server_sees_its_set_through_cuda(self):
+        item = {"moteur": "llamacpp", "image": "i", "config": {"id": "2x3060", "cartes": "GPU-a,GPU-c"},
+                "modele": {"id": "m", "llamacpp": "o/r:Q4_K_M"}}
+        server = veille.manifest("j", item, "mesure", "m.gguf")["spec"]["template"]["spec"]["initContainers"][0]
+        env = {e["name"]: e["value"] for e in server["env"]}
+        self.assertEqual((env["NVIDIA_VISIBLE_DEVICES"], env["CUDA_VISIBLE_DEVICES"]), ("all", "GPU-a,GPU-c"))
+
+    def test_cards_named_by_uuid_are_found_at_any_index(self):
+        vram = {**self.VRAM, "uuid": {"0": "GPU-a", "1": "GPU-b", "2": "GPU-x", "3": "GPU-c"}}
+        self.assertEqual(veille.card_split({"cartes": "GPU-a,GPU-b,GPU-c"}, vram),
+                         [[5411, 12288], [5923, 12288], [6649, 12288]])
+        self.assertIsNone(veille.card_split({"cartes": "GPU-a,GPU-gone"}, vram))
+
     def test_all_is_every_card_sampled(self):
         vram = {"pic_mio": {"2": 6649, "0": 5411, "1": 5923}, "total_mio": {"0": 12288, "1": 12288, "2": 12288}}
         self.assertEqual(veille.card_split({"id": "3x3060", "cartes": "all"}, vram),
@@ -312,7 +325,7 @@ class Placement(unittest.TestCase):
         self.assertEqual(place["llamacpp"], "o/r:Q8_0")
         self.assertGreater(place["taille_max_go"], 50)
         item = self.plan(place)[-1]
-        self.assertEqual(item["config"]["cartes"], "0,2,3")
+        self.assertEqual(item["config"]["cartes"].count("GPU-"), 3)
         pod = veille.manifest("x", item, "mesure", "f")["spec"]["template"]["spec"]
         self.assertIn("-ot per_layer_token_embd=CPU", " ".join(pod["initContainers"][0]["args"]))
 
@@ -420,11 +433,13 @@ class Plan(unittest.TestCase):
         veille.LIMITS = {**veille.LIMITS, "mesures_par_nuit": 999}
 
     def test_only_the_three_3060_are_measured(self):
-        # Ludo, 2026-12-24: the results are those of one kind of card. Bob's
-        # RTX 3050 (index 1) is in no config, so no Job ever sees it.
+        # Ludo, 2026-12-24: the results are those of one kind of card.
         _, plan = veille.make_plan({})
         self.assertEqual({i["config"]["id"] for i in plan}, {"1x3060", "2x3060", "3x3060"})
-        self.assertEqual({c["cartes"] for c in veille.CATALOG["configs"]}, {"0", "0,3", "0,2,3"})
+        a, b, c = ("GPU-20fad635-d913-60f3-86e0-91f2f64f7536",
+                   "GPU-e6806286-fe9e-40fa-2439-7055218afde5",
+                   "GPU-36aacd7e-8aea-2eec-fe9b-17fc2f6be1a0")
+        self.assertEqual({x["cartes"] for x in veille.CATALOG["configs"]}, {a, f"{a},{c}", f"{a},{b},{c}"})
         for m in veille.CATALOG["modeles"]:
             self.assertLessEqual(set(m.get("configs", [])), {"1x3060", "2x3060", "3x3060"}, m["id"])
         self.assertEqual({i["config"]["id"] for i in plan if i["modele"]["id"] == "hf-new"}, {"1x3060", "2x3060", "3x3060"})
@@ -553,6 +568,16 @@ class Cache(unittest.TestCase):
         mount, volume = mounts(True)
         self.assertEqual(mount, [("archive", True)])
         self.assertEqual(volume, [veille.nas_volume()])
+
+    def test_downloads_are_capped_and_measurements_are_not(self):
+        item = {"moteur": "llamacpp", "config": veille.CATALOG["configs"][0], "image": "i",
+                "modele": {"id": "m", "llamacpp": "o/r:Q8_0"}}
+        def notes(mode):
+            with mock.patch.object(veille, "nas_answers", return_value=False):
+                return veille.manifest("x", item, mode, "f")["spec"]["template"]["metadata"]["annotations"]
+        self.assertRegex(notes("prefetch")["kubernetes.io/ingress-bandwidth"], r"^\d+M$")
+        self.assertEqual(notes("mesure"), {})
+        self.assertEqual(veille.download_limit({"debit_max": None}), {})
 
     def test_nas_down_is_a_failed_archive_and_no_pod(self):
         with mock.patch.object(veille, "nas_answers", return_value=False), \

@@ -2,7 +2,7 @@
 # without going through this file is drift, reported every day by
 # « Cronicle Drift Check » (cronicle/cronicle-iac.py). See cronicle/README.md.
 # Disabled on 2026-12-24, enabled again on 2026-12-25 (Ludo), and at night
-# only: the watch pauses the house's speech-to-text on stella (voix/stt) for
+# only: the watch pauses the house's speech models (voix/stt, voix/voix) for
 # its measurements, which must not happen while someone talks to the house.
 id: emxbancvoix1
 title: "Banc d'essai de la voix"
@@ -21,7 +21,7 @@ timeout: 3300
 catch_up: 0
 max_children: 1
 notes: |-
-  Banc d'essai de la transcription sur la carte de stella. Cette carte porte la transcription de la maison (voix/stt) : la veille la met à zéro le temps de ses mesures, puis la remet (le relais de la maison se replie tout seul entre-temps). C'est pourquoi il roule la nuit seulement, à 0 h 30 et 3 h 30 (Ludo, 2026-12-25). Il peut rouler en même temps que « Banc d'essai des modèles » (bob).
+  Banc d'essai de la transcription sur la carte d'une arcade (arcade1, ou arcade2 si arcade1 est en mode jeu ; les deux en mode jeu, rien cette nuit-là). Ces cartes portent la voix et la transcription de la maison (voix/voix, voix/stt) : la veille les met à zéro le temps de ses mesures, puis les remet (le relais de la maison se replie tout seul entre-temps). C'est pourquoi il roule la nuit seulement, à 0 h 30 et 3 h 30 (Ludo, 2026-12-25). Il peut rouler en même temps que « Banc d'essai des modèles » (bob).
 
   Lance le CronJob suspendu banc-voix (namespace banc-modeles), attend, journalise, supprime le Job.
   Rien de neuf (stt-catalogue.json, Hugging Face) = fin en quelques secondes. Sinon : au plus deux mesures par passe, 20 min chacune au plus.

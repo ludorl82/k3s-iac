@@ -4,10 +4,12 @@ Started by Cronicle (« Banc d'essai de la voix »), on its own schedule: it
 shares nothing with the chat bench but the bucket, the NAS and the helpers of
 veille.py. It can run while the chat bench does, and by day.
 
-Measures, on the node whose card is left to the benches (stella), the
-speech-to-text models nobody has measured yet: those of stt-catalogue.json
-first, then what is new on Hugging Face. One Job per model (voix-job.json,
-stt.py inside). Nothing stops for it.
+Measures, on stella, the speech-to-text models nobody has measured yet: those
+of stt-catalogue.json first, then what is new on Hugging Face. One Job per
+model (voix-job.json, stt.py inside). The house's speech models step aside for
+the measurements (« pause » below), and the decision models' bench borrows
+that pause and the same two cards (veille_decision.py): a lease in the bucket
+(cartes-voix.json) keeps the two from measuring at once.
 
 The models and the clips are kept on the NAS and taken from there first, and
 the node's cache cleans itself (voix_cache.py).
@@ -97,6 +99,28 @@ def plan(cat, state, found):
 # --------------------------------------------------------------------------
 
 PAUSE_WAIT_S = 180
+LEASE = "cartes-voix.json"
+
+
+def holder(v, watch, me):
+    """The other bench that holds the speech cards right now, or None. The
+    speech bench and the decision models' (veille_decision.py) both take the
+    two cards whole: the one that starts second must not measure beside the
+    first, nor have its pause undone when the first puts the services back.
+    A lease older than `bail_minutes` is a watch that died: nobody's."""
+    lease = v.s3_read(LEASE, {})
+    if lease.get("banc") in (None, me):
+        return None
+    age = dt.datetime.now(dt.timezone.utc) - dt.datetime.fromisoformat(lease["date"])
+    return lease["banc"] if age < dt.timedelta(minutes=watch.get("bail_minutes", 180)) else None
+
+
+def take(v, me):
+    v.s3_write(LEASE, {"banc": me, "date": dt.datetime.now(dt.timezone.utc).isoformat(timespec="seconds")})
+
+
+def release(v):
+    v.s3_write(LEASE, {})
 
 
 def scale(v, target, replicas=None):
@@ -110,10 +134,34 @@ def scale(v, target, replicas=None):
     v.k8s("PUT", path, current)
 
 
+GAME_TAINT = "jeu"
+
+
+def in_game(v, node):
+    """Someone plays on this node: the speech nodes are the arcades, and game
+    mode taints one with jeu=actif:NoExecute (nixos-iac hosts/luna,
+    arcade-ctl). A Job sent there would wait for the game to end, and one
+    already there is evicted. A node that cannot be read is taken as free:
+    the bench ran without this question before."""
+    try:
+        taints = v.k8s("GET", f"/api/v1/nodes/{node}")["spec"].get("taints") or []
+    except Exception as e:
+        v.log(f"speech: {node} could not be read ({e!r}): taken as free")
+        return False
+    return any(t.get("key") == GAME_TAINT for t in taints)
+
+
+def free_nodes(v, nodes):
+    """The nodes nobody plays on, in the order given."""
+    return [n for n in nodes if not in_game(v, n)]
+
+
 def holds_a_speech_card(v, watch, target):
-    """A service with `si_pod` (Frigate, bge-m3: they live on luna) is paused
-    only when one of its pods runs on a speech node, where it would hold the
-    card. One without it is the house's speech: always there."""
+    """A service with `si_pod` is paused only when one of its pods runs on a
+    speech node, where it would hold the card. One without it is the house's
+    speech: always paused (the voice may be on stella in relief, away from
+    the bench's cards; it is stopped all the same and comes back on an
+    arcade)."""
     if not target.get("si_pod"):
         return True
     pods = v.k8s("GET", f"/api/v1/namespaces/{target['namespace']}/pods"
@@ -121,12 +169,13 @@ def holds_a_speech_card(v, watch, target):
     return any(p["spec"].get("nodeName") in watch["noeuds_permis"] for p in pods)
 
 
-def pause(v, watch, state):
+def pause(v, watch, state, state_key="voix-etat.json"):
     """Frees the cards before the measurements: every service of `pause` (the
     house's speech models on the speech nodes) goes to zero. Written to the
     state first, service by service, so that a watch that dies leaves a note
     the next run acts on. An error here stops the run: measuring next to one
-    of them would say « does not fit » wrongly."""
+    of them would say « does not fit » wrongly. `state` and `state_key`: the
+    state of the bench that pauses, and where it lives in the bucket."""
     note = {}
     for target in watch.get("pause") or []:
         name = f"{target['namespace']}/{target['deployment']}"
@@ -137,22 +186,22 @@ def pause(v, watch, state):
             continue                     # already stopped by someone: not ours to restart
         note[name] = wanted
         state["pause"] = {"services": dict(note), "date": v.NOW.isoformat(timespec="seconds")}
-        v.s3_write("voix-etat.json", state)
+        v.s3_write(state_key, state)
         scale(v, target, 0)
     deadline = time.monotonic() + PAUSE_WAIT_S
     for target in watch.get("pause") or []:
         name = f"{target['namespace']}/{target['deployment']}"
         while name in note and scale(v, target)[1]:
             if time.monotonic() > deadline:
-                resume(v, watch, state)
+                resume(v, watch, state, state_key)
                 raise RuntimeError(f"{name} still running after {PAUSE_WAIT_S} s")
             time.sleep(5)
     if note:
-        v.log(f"speech: {', '.join(note)} paused for the measurements")
+        v.log(f"speech cards: {', '.join(note)} paused for the measurements")
     return note
 
 
-def resume(v, watch, state):
+def resume(v, watch, state, state_key="voix-etat.json"):
     """Puts the paused services back, from the note in the state: after the
     measurements, and at the start of a run when the one before died. A note
     from before 2026-12-25 names no service: it was voix/stt."""
@@ -163,15 +212,22 @@ def resume(v, watch, state):
     for name, replicas in services.items():
         namespace, deployment = name.split("/")
         scale(v, {"namespace": namespace, "deployment": deployment}, replicas)
-        v.log(f"speech: {name} back to {replicas}")
+        v.log(f"speech cards: {name} back to {replicas}")
     del state["pause"]
-    v.s3_write("voix-etat.json", state)
+    v.s3_write(state_key, state)
 
 
 def archive():
     """Where the NAS copy lives: the chat bench's own archive (catalogue.json)."""
     with open(os.path.join(HERE, "catalogue.json")) as f:
         return json.load(f)["cache"].get("archive")
+
+
+def download_limit():
+    """The chat bench's cap on a pod's downloads (veille.download_limit)."""
+    with open(os.path.join(HERE, "catalogue.json")) as f:
+        top = json.load(f)["cache"].get("debit_max")
+    return {"kubernetes.io/ingress-bandwidth": top} if top else {}
 
 
 def manifest(model, set_name, node, now, nas=False, script="stt", mode=""):
@@ -188,6 +244,7 @@ def manifest(model, set_name, node, now, nas=False, script="stt", mode=""):
                         "@NOEUD@": node, "@CARTES@": "void" if mode == "menage" else "all"}.items():
         text = text.replace(mark, value)
     job = json.loads(text)
+    job["spec"]["template"]["metadata"]["annotations"] = download_limit()
     spec = job["spec"]["template"]["spec"]
     env = spec["containers"][0]["env"]
     if model.get("decouvert"):
@@ -226,13 +283,29 @@ def run(v):
     watch = cat["veille"]
     if v.PLAN_ONLY:
         return []
-    nas = bool(archive()) and v.nas_answers()
+    other = holder(v, watch, "voix")
+    if other:
+        # Its measurements need the cards whole and the services down: this
+        # run measures nothing and puts nothing back. The next one will.
+        v.log(f"speech: the cards are held by the {other} bench: nothing tonight")
+        return []
     resume(v, watch, state)              # a run that died while the service was paused
+    # The same for the decision bench, which runs once a night: its dead run
+    # would leave the house without its speech models until the next evening.
+    theirs = v.s3_read("decision-etat.json", {})
+    resume(v, watch, theirs, "decision-etat.json")
+    # The node named first, or another speech node when someone plays on it.
+    free = free_nodes(v, [watch["noeud"]] + [n for n in watch["noeuds_permis"] if n != watch["noeud"]])
+    if not free:
+        v.log("speech: someone plays on every speech node: nothing tonight")
+        return []
+    node = free[0]
+    nas = bool(archive()) and v.nas_answers()
     if not todo:
         # Every run cleans the node's cache; on quiet weeks, a run for that alone.
         last = state.get("menage", "")
         if not last or v.NOW - dt.datetime.fromisoformat(last) > dt.timedelta(days=watch["menage_jours"]):
-            r = v.run_job_raw(manifest({"id": "menage", "revision": ""}, "", watch["noeud"], v.NOW, nas, mode="menage"),
+            r = v.run_job_raw(manifest({"id": "menage", "revision": ""}, "", node, v.NOW, nas, mode="menage"),
                               "STT-RESULTAT ") or {}
             v.log(f"speech, cleanup: {json.dumps(r, ensure_ascii=False)}")
             if r.get("statut") == "ok":
@@ -242,16 +315,22 @@ def run(v):
             v.log("speech: nothing new")
         return []
     index, results = v.s3_read("voix-index.json", []), []
-    pause(v, watch, state)
+    take(v, "voix")
     try:
+        pause(v, watch, state)
         for m in todo:
-            job = manifest(m, watch["jeu"], watch["noeud"], v.NOW, nas)
+            job = manifest(m, watch["jeu"], node, v.NOW, nas)
             r = v.run_job_raw(job, "STT-RESULTAT ") or {"modele": m["id"], "depot": m["depot"], "jeu": watch["jeu"],
                                                          "statut": "echec", "erreur": "aucun résultat dans le journal"}
-            r["date"], r["noeud"] = v.NOW.isoformat(timespec="seconds"), watch["noeud"]
+            if r.get("statut") != "ok" and in_game(v, node):
+                # A game started meanwhile and evicted the Job: that says
+                # nothing about the model. Not written down, asked again.
+                v.log(f"speech: {m['id']} not measured, a game started on {node}: the rest waits for another night")
+                break
+            r["date"], r["noeud"] = v.NOW.isoformat(timespec="seconds"), node
             v.log(f"speech: {line(r)}")
             state.setdefault("mesures", {})[key(m, watch["jeu"])] = {"date": r["date"], "statut": r.get("statut"),
-                                                                    "noeud": watch["noeud"]}
+                                                                    "noeud": node}
             state["menage"] = r["date"]
             if m.get("decouvert"):
                 r["decouvert"] = True
@@ -261,9 +340,13 @@ def run(v):
             v.s3_write("voix-index.json", index)
             v.s3_write("voix-etat.json", state)
     finally:
-        resume(v, watch, state)
-    v.notify(f"Banc de transcription : {len(results)} modèle{'s' if len(results) > 1 else ''}",
-             "\n".join(line(r) for r in results))
+        try:
+            resume(v, watch, state)
+        finally:
+            release(v)
+    if results:
+        v.notify(f"Banc de transcription : {len(results)} modèle{'s' if len(results) > 1 else ''}",
+                 "\n".join(line(r) for r in results))
     return results
 
 
@@ -287,15 +370,17 @@ def card_label(name):
 def public_row(r, cat):
     """One voix-index.json row → one public row, or None. Allowlist of fields,
     every value checked: no error text, no node name, no transcript. Only the
-    nodes and the cards the speech bench is allowed (noeuds_permis,
-    cartes_publiees); a row without its card is not published. A row without
+    nodes that hold or held the speech bench's cards (noeuds_publies, or
+    noeuds_permis without it) and those cards (cartes_publiees); a row
+    without its card is not published. A row without
     its node is from before the node was written down (2026-12-24): vega."""
     watch = cat["veille"]
     model, card = str(r.get("modele", "")).removeprefix("hf-"), card_label(r.get("carte"))
     total = r.get("carte_mio")
     if (not NAME_OK.match(model) or not REPO_OK.match(str(r.get("depot", "")))
             or r.get("statut") not in PUBLIC_STATUSES or r.get("jeu") not in cat["jeux"]
-            or (r.get("noeud") or "vega") not in watch["noeuds_permis"] or card not in watch["cartes_publiees"]
+            or (r.get("noeud") or "vega") not in watch.get("noeuds_publies", watch["noeuds_permis"])
+            or card not in watch["cartes_publiees"]
             or not isinstance(total, int) or isinstance(total, bool) or not 1024 <= total < 1e6
             or not re.match(r"^\d{4}-\d{2}-\d{2}", str(r.get("date", "")))):
         return None

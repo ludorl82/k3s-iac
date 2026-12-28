@@ -12,6 +12,7 @@
         "restartPolicy": "Never",
         "automountServiceAccountToken": false,
         "nodeSelector": { "kubernetes.io/hostname": "@NOEUD@" },
+        "tolerations": [{ "key": "dedicated", "operator": "Equal", "value": "voix", "effect": "NoSchedule" }],
         "runtimeClassName": "nvidia-cdi",
         "containers": [
           {

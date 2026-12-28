@@ -146,11 +146,6 @@
       "to": "app:frigate"
     },
     {
-      "from": "workload:frigate/return-to-luna",
-      "kind": "part-of",
-      "to": "app:frigate"
-    },
-    {
       "from": "workload:frigate/recording-watchdog",
       "kind": "part-of",
       "to": "app:frigate"
@@ -356,6 +351,16 @@
       "to": "host:bob"
     },
     {
+      "from": "app:nfs-provisioner",
+      "kind": "part-of",
+      "to": "cluster:k3s"
+    },
+    {
+      "from": "workload:nfs-provisioner/nfs-subdir-provisioner-nfs-subdir-external-provisioner",
+      "kind": "part-of",
+      "to": "app:nfs-provisioner"
+    },
+    {
       "from": "app:ntfy",
       "kind": "part-of",
       "to": "cluster:k3s"
@@ -486,11 +491,6 @@
       "to": "app:voix"
     },
     {
-      "from": "workload:voix/voix",
-      "kind": "pinned-to",
-      "to": "host:vega"
-    },
-    {
       "from": "workload:voix/relais",
       "kind": "part-of",
       "to": "app:voix"
@@ -504,11 +504,6 @@
       "from": "workload:voix/stt",
       "kind": "part-of",
       "to": "app:voix"
-    },
-    {
-      "from": "workload:voix/stt",
-      "kind": "pinned-to",
-      "to": "host:stella"
     },
     {
       "from": "app:logging",
@@ -858,16 +853,6 @@
         ]
       },
       "source": "frigate/ingressroute.yaml"
-    },
-    {
-      "id": "workload:frigate/return-to-luna",
-      "kind": "workload",
-      "label": "return-to-luna",
-      "layer": "cluster",
-      "meta": {
-        "kind": "CronJob"
-      },
-      "source": "frigate/return-to-luna.yaml"
     },
     {
       "id": "workload:frigate/recording-watchdog",
@@ -1257,6 +1242,27 @@
         "kind": "Deployment"
       },
       "source": "mots-eveil/repas.yaml"
+    },
+    {
+      "id": "app:nfs-provisioner",
+      "kind": "app",
+      "label": "nfs-provisioner",
+      "layer": "cluster",
+      "meta": {
+        "namespace": "nfs-provisioner",
+        "path": "nfs-provisioner"
+      },
+      "source": "argocd/apps/nfs-provisioner.yaml"
+    },
+    {
+      "id": "workload:nfs-provisioner/nfs-subdir-provisioner-nfs-subdir-external-provisioner",
+      "kind": "workload",
+      "label": "nfs-subdir-provisioner-nfs-subdir-external-provisioner",
+      "layer": "cluster",
+      "meta": {
+        "kind": "Deployment"
+      },
+      "source": "nfs-provisioner/deployment.yaml"
     },
     {
       "id": "app:ntfy",

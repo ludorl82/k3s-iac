@@ -1,12 +1,12 @@
 {
- "_": "The decision models' bench (README, « Decision models »): measured at night on luna, emptied of its guests first: on its CPU, then on its card (« carte »). « garder »: the files stay on the NAS; luna keeps nothing after a run.",
+ "_": "The decision models' bench (README, « Decision models »): measured at night, on the CPU of vega, emptied of its guests first, then on the RTX 3050 8 GB of the arcades (« carte »). « garder »: the files stay on the NAS; the nodes keep nothing after a run.",
  "veille": {
-  "_": "« fils »: luna's six cores. « minutes »: the most one model may take, download included. « par_nuit »: models per run. « retour »: the hosts luna's guests move to, asked to send them back after the run.",
-  "noeud": "luna",
-  "ssh": "ludorl82@luna.tptpt.in",
+  "_": "« noeud »: where the CPU Jobs run. « fils »: vega's six cores (the same Xeon W-2135 as luna, where the CPU was measured until the cards were re-dealt: the figures compare). « minutes »: the most one model may take, download included. « par_nuit »: models per run, and card Jobs per run. « retour »: the hosts vega's guests move to, asked to send them back after the run.",
+  "noeud": "vega",
+  "ssh": "ludorl82@vega.tptpt.in",
   "retour": [
    "ludorl82@stella.tptpt.in",
-   "ludorl82@vega.tptpt.in"
+   "ludorl82@luna.tptpt.in"
   ],
   "image": "ghcr.io/ggml-org/llama.cpp:full-{version}",
   "cache": "/var/lib/banc-decision",
@@ -14,11 +14,35 @@
   "par_nuit": 6,
   "minutes": 45,
   "carte": {
-   "_": "The second Job of a model: the same cases on luna's card, beside Frigate and bge-m3, which are never paused. The model must fit whole in the memory they leave: its files, « marge_go » for the context and the buffers, and « reserve_go » left free for them. Otherwise « ne_rentre_pas », never a partial offload. Remove this block and the bench is the CPU's alone.",
+   "_": "The second Job of a model: the same cases on the card of a speech node (« noeuds », each one of « noeuds_permis » in stt-catalogue.json: an arcade and its RTX 3050 8 GB), one model per node at a time; an arcade in game mode is left out, both in game mode and the card Jobs wait for another night. « noeuds_avant »: the nodes that held those same cards before; what they measured stands and is not asked again. The house's speech models hold those cards and are paused for the measurements (« pause » in stt-catalogue.json, Ludo 2026-12-27), so nothing is reserved for a tenant: « reserve_go » is 0. The model must fit whole: its files plus « marge_go » for the context and the buffers. Otherwise « ne_rentre_pas », never a partial offload. « attente_minutes »: how long the watch waits for the speech bench to give the cards back before leaving the card Jobs for another night. Remove this block and the bench is the CPU's alone.",
+   "noeuds": [
+    "arcade1",
+    "arcade2"
+   ],
+   "noeuds_avant": [
+    "stella",
+    "vega"
+   ],
    "image": "ghcr.io/ggml-org/llama.cpp:full-cuda-{version}",
    "marge_go": 0.7,
-   "reserve_go": 0.5,
-   "minutes": 20
+   "reserve_go": 0,
+   "minutes": 20,
+   "attente_minutes": 60
+  },
+  "jour": {
+   "_": "The set of the day (« ssh_doc »: where it comes from): decision-jour/<AAAA-MM-JJ>.json in the bench's bucket (« prefixe »), {\"source\": who wrote it, \"cas\": [{\"usage\": an id of « questions.usages », \"etat\": the text, \"attendu\": the answer}]}. The watch takes the newest one, at most « age_max_jours » old, and asks it of every catalogue model the cards measured, in the same pause as the card Jobs; the results stay apart (decision-jour-index.json) and « questions.version » does not move. Fewer than « min_cas » good cases: not asked. More than « max_cas », or a text longer than « etat_max » characters: dropped. « minutes »: the most one model may take. « memoire_jours »: how long the state remembers who was asked. The cases describe the lab: they live in the bucket, never in this repository. Remove this block and only the fixed cases are asked.",
+   "ssh_doc": "Where the watch goes for the newest set before it looks in the bucket: the console's sshd, where the bench's key is forced to decision-jour (nixos-iac scripts/decision-jour.py, hosts/coquille): the night's last verdicts, as cases of the use « verdict ». What it gives is written to the bucket under its day unless that day's file is already there. Remove « ssh » and only files put in the bucket are asked.",
+   "ssh": {
+    "cible": "ludorl82@coquille.tptpt.in",
+    "port": 2222
+   },
+   "prefixe": "decision-jour/",
+   "age_max_jours": 2,
+   "min_cas": 5,
+   "max_cas": 60,
+   "etat_max": 1500,
+   "minutes": 15,
+   "memoire_jours": 30
   }
  },
  "modeles": [
@@ -65,7 +89,7 @@
   }
  ],
  "decouverte": {
-  "_": "Recent GGUF repos tagged « decision-model » from these authors, one a run, measured once and not kept. « ram_max_go »: the files must fit in luna's RAM.",
+  "_": "Recent GGUF repos tagged « decision-model » from these authors, one a run, measured once and not kept. « ram_max_go »: the files must fit in vega's RAM.",
   "auteurs": [
    "ggml-org",
    "LiquidAI",
