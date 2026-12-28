@@ -569,6 +569,16 @@ class Cache(unittest.TestCase):
         self.assertEqual(mount, [("archive", True)])
         self.assertEqual(volume, [veille.nas_volume()])
 
+    def test_downloads_are_capped_and_measurements_are_not(self):
+        item = {"moteur": "llamacpp", "config": veille.CATALOG["configs"][0], "image": "i",
+                "modele": {"id": "m", "llamacpp": "o/r:Q8_0"}}
+        def notes(mode):
+            with mock.patch.object(veille, "nas_answers", return_value=False):
+                return veille.manifest("x", item, mode, "f")["spec"]["template"]["metadata"]["annotations"]
+        self.assertRegex(notes("prefetch")["kubernetes.io/ingress-bandwidth"], r"^\d+M$")
+        self.assertEqual(notes("mesure"), {})
+        self.assertEqual(veille.download_limit({"debit_max": None}), {})
+
     def test_nas_down_is_a_failed_archive_and_no_pod(self):
         with mock.patch.object(veille, "nas_answers", return_value=False), \
                 mock.patch.object(veille, "run_job") as pod, mock.patch.object(veille, "LAGS", []) as lags:

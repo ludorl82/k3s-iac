@@ -223,6 +223,13 @@ def archive():
         return json.load(f)["cache"].get("archive")
 
 
+def download_limit():
+    """The chat bench's cap on a pod's downloads (veille.download_limit)."""
+    with open(os.path.join(HERE, "catalogue.json")) as f:
+        top = json.load(f)["cache"].get("debit_max")
+    return {"kubernetes.io/ingress-bandwidth": top} if top else {}
+
+
 def manifest(model, set_name, node, now, nas=False, script="stt", mode=""):
     """The Job of one run. `nas`: mount the archive; only when the NAS
     answers, a pod whose NFS server is down never starts.
@@ -237,6 +244,7 @@ def manifest(model, set_name, node, now, nas=False, script="stt", mode=""):
                         "@NOEUD@": node, "@CARTES@": "void" if mode == "menage" else "all"}.items():
         text = text.replace(mark, value)
     job = json.loads(text)
+    job["spec"]["template"]["metadata"]["annotations"] = download_limit()
     spec = job["spec"]["template"]["spec"]
     env = spec["containers"][0]["env"]
     if model.get("decouvert"):

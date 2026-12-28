@@ -143,6 +143,16 @@ instead of filling the system disk. Settings: `cache` in `catalogue.json`.
   list and sizes always come from Hugging Face, and a NAS copy of another size
   is ignored. When the NAS does not answer, the bench does without it.
 
+- **Download speed**: `debit_max`, 200 Mb/s per pod, for the three benches. It
+  is the pod annotation `kubernetes.io/ingress-bandwidth`, so it covers any
+  library that downloads, and not the NAS copies (the node mounts the NAS, not
+  the pod). The first 600 MB or so pass at full speed, then it holds (measured
+  on bob, 2026-12-27: 191 Mb/s). A 30 GB model takes about 20 minutes.
+- **By hand**, keep the same ceiling: `curl --limit-rate 25M`, or a pod with
+  that annotation. Full speed put the home link in alarm on 2026-12-27.
+- **vLLM models**, tried by hand, are on the NAS too, under `/modeles/vllm/`
+  with a `SHA256SUMS`. The bench does not read them, but they count in `max_go`.
+
 A failed cleanup or archive, or a full disk, turns monitor 87 red; the
 measurements go on.
 

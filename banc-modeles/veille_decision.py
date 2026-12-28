@@ -80,6 +80,13 @@ def archive():
         return json.load(f)["cache"].get("archive")
 
 
+def download_limit():
+    """The chat bench's cap on a pod's downloads (veille.download_limit)."""
+    with open(os.path.join(HERE, "catalogue.json")) as f:
+        top = json.load(f)["cache"].get("debit_max")
+    return {"kubernetes.io/ingress-bandwidth": top} if top else {}
+
+
 def key(model, version, cat):
     """A model is measured once per engine version and per set of questions."""
     return f"{model['id']}|{model['source']}|{version}|q{cat['questions']['version']}"
@@ -191,7 +198,8 @@ def manifest(model, version, cat, now, nas=False, card=None, day=None):
             "metadata": {"name": f"decision-{now:%m%d}-{digest}", "namespace": "banc-modeles",
                          "labels": {"app": "banc-modeles", "banc/mode": mode}},
             "spec": {"backoffLimit": 0, "activeDeadlineSeconds": minutes * 60, "ttlSecondsAfterFinished": 172800,
-                     "template": {"metadata": {"labels": {"app": "banc-modeles"}}, "spec": pod}}}
+                     "template": {"metadata": {"labels": {"app": "banc-modeles"}, "annotations": download_limit()},
+                                  "spec": pod}}}
 
 
 class Busy(RuntimeError):

@@ -217,6 +217,7 @@ class Watch(unittest.TestCase):
         self.assertNotIn("archive", [v["name"] for v in vd.manifest(m, "v1.2.0", self.cat, NOW)["spec"]["template"]["spec"]["volumes"]])
         self.assertRegex(job["metadata"]["name"], r"^decision-1224-[0-9a-f]{8}$")
         self.assertNotIn("runtimeClassName", spec)
+        self.assertIn("kubernetes.io/ingress-bandwidth", job["spec"]["template"]["metadata"]["annotations"])
 
     def test_the_cards_job(self):
         m = self.cat["modeles"][0]
