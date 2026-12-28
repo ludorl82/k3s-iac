@@ -263,6 +263,11 @@ def main():
     except Exception as e:
         r = {"modele": model["id"], "source": model.get("source"), "statut": "echec", "erreur": repr(e)[:300],
              "serveur": tail(LOG)}
+        # The estimate let it through and the card said no (kev-4b, 2026-12-27:
+        # « failed to allocate compute pp buffers »): that is a model that
+        # does not fit beside the tenants, a result, not a broken bench.
+        if on_card and any("failed to allocate" in line or "out of memory" in line for line in r["serveur"]):
+            r["statut"] = "ne_rentre_pas"
     if on_card:
         r["mode"] = "carte"
     r["libere_go"] = round(sweep(f"{banc.CACHE}/gguf") / 1e9, 1)

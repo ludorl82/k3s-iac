@@ -159,6 +159,14 @@ class Card(unittest.TestCase):
         code, r, left, _, _ = self.run_card(used=1657, serve=dead)
         self.assertEqual((code, r["statut"], r["mode"], left), (1, "echec", "carte", []))
 
+    def test_a_card_that_refuses_the_memory_is_a_model_that_does_not_fit(self):
+        def dead(path, on_card=False):
+            raise RuntimeError("le serveur est mort au chargement")
+        said = ["0.01 E llama_init_from_model: failed to initialize the context: failed to allocate compute pp buffers"]
+        with mock.patch.object(decision, "tail", lambda path: said):
+            code, r, left, _, _ = self.run_card(used=1657, serve=dead)
+        self.assertEqual((code, r["statut"], r["serveur"], left), (0, "ne_rentre_pas", said, []))
+
     def test_the_servers_command(self):
         with mock.patch.object(subprocess, "Popen", side_effect=RuntimeError("stop")) as popen, \
                 mock.patch.object(decision, "LOG", os.devnull):
