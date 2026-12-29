@@ -17,17 +17,17 @@ timeout: 18600
 catch_up: 0
 max_children: 1
 notes: |-
-  Banc d'essai des modèles de décision, la nuit : le processeur de vega, puis les RTX 3060 12 Go des arcades (arcade1, arcade2). Ne touche pas à bob : il peut rouler en même temps que « Banc d'essai des modèles ».
+  Banc d'essai des modèles de décision, la nuit : le processeur de stella, puis les RTX 3060 12 Go des arcades (arcade1, arcade2). Ne touche pas à bob : il peut rouler en même temps que « Banc d'essai des modèles ».
 
   Lance le CronJob suspendu banc-decision (namespace banc-modeles), attend, journalise, supprime le Job.
   Rien de neuf (decision-catalogue.json, Hugging Face, version de llama.cpp, version des questions) = fin en quelques secondes, rien n'est touché.
-  Sinon, le processeur d'abord : vega est vidée (ses VM partent vers stella ou luna), puis au plus six modèles par nuit, 45 min chacun au plus. Les VM déplacées reviennent sur vega. Les arcades ne sont plus arrêtées : elles restent allumées et portent la voix de la maison.
+  Sinon, le processeur d'abord : stella est vidée (ses VM partent vers vega ou luna), puis au plus six modèles par nuit, 45 min chacun au plus. Les VM déplacées reviennent sur stella. Les arcades ne sont plus arrêtées : elles restent allumées et portent la voix de la maison.
   Ensuite les cartes : les modèles de voix de la maison (voix/stt et voix/voix, sur les cartes des arcades) sont mis à zéro, au plus six modèles passent sur les cartes (20 min chacun au plus, deux à la fois), puis la voix est remise. Une arcade en mode jeu est laissée tranquille ; les deux en mode jeu, les mesures de carte attendent une autre nuit (pas rouge). Si le banc de la voix tient les cartes, celui-ci attend jusqu'à une heure, puis remet ses mesures de carte à une autre nuit (pas rouge).
   Le jeu du jour : le banc va chercher sur la console (coquille, port 2222, commande forcée decision-jour) les verdicts de la dernière nuit, les dépose dans le bucket (decision-jour/<date>.json), et ses cas sont posés une fois à chaque modèle du catalogue mesuré sur les cartes, dans la même pause de la voix ; résultats à part (decision-jour-index.json), une ligne ntfy de plus. Une nuit sans verdicts n'est pas rouge ; une console qui ne répond pas l'est.
-  Rouge = un modèle du catalogue sans mesure (processeur, carte ou jeu du jour), une copie au NAS ratée, vega pas prête (une VM lancée à la main qui y roule), une VM pas revenue sur vega, ou un modèle de voix qui ne s'arrête pas. Un modèle découvert qui ne se charge pas est un résultat.
+  Rouge = un modèle du catalogue sans mesure (processeur, carte ou jeu du jour), une copie au NAS ratée, stella pas prête (une VM lancée à la main qui y roule), une VM pas revenue sur stella, ou un modèle de voix qui ne s'arrête pas. Un modèle découvert qui ne se charge pas est un résultat.
   Résultats : s3://banc-modeles-telepitpit-com (decision-index.json, decision-etat.json) ; une ligne ntfy (sujet banc) par modèle mesuré. Les modèles du catalogue sont gardés sur le NAS ; les nœuds ne gardent rien.
   Limite de 5 h 10 : au-dessus du Job (5 h).
-  Manifestes : k3s-iac banc-modeles/ (README, cronjob-decision.yaml) ; commande sur vega : nixos-iac hosts/vega (decision-ctl). Créé le 2026-12-24.
+  Manifestes : k3s-iac banc-modeles/ (README, cronjob-decision.yaml) ; commande sur stella : nixos-iac hosts/stella (decision-ctl). Créé le 2026-12-24 ; sur vega jusqu'au 2026-12-29.
 params:
   script: |-
     #!/bin/sh
