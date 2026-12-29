@@ -606,6 +606,12 @@ def daily_phase(v, cat, version, day, state, nas, nothing, nodes):
     return rows
 
 
+def card_failed(r):
+    """« carte » is the card Job's result, or, in a row of the set of the day,
+    the card's name."""
+    return isinstance(r.get("carte"), dict) and r["carte"].get("statut") == "echec"
+
+
 def failed(results):
     """Red in Cronicle: a model of the catalogue that gave no measurement, a
     kept model the NAS did not take, a card measurement that failed (one that
@@ -616,8 +622,7 @@ def failed(results):
     set; a day without a set is not. A
     model found on Hugging Face that does not load is a result."""
     return [r["modele"] for r in results
-            if (r.get("statut") == "echec" or r.get("archive_erreur") or (r.get("carte") or {}).get("statut") == "echec")
-            and not r.get("decouvert")]
+            if (r.get("statut") == "echec" or r.get("archive_erreur") or card_failed(r)) and not r.get("decouvert")]
 
 
 if __name__ == "__main__":
