@@ -4,7 +4,9 @@
 id: emxbancdeci1
 title: "Banc d'essai des modèles de décision"
 category: Maintenance
-enabled: 1
+# Disabled on 2026-12-29 (Ludo): the arcades have no graphics card until new
+# ones are bought. Enable again once the arcades are back.
+enabled: 0
 timing:
   hours:
   - 1
