@@ -9,7 +9,7 @@
 # Depuis le 2026-12-29, sur la GTX 1650 4 Go de vega, avec Frigate
 # (frigate/deployment.yaml) : bge-m3 y prend ~1,1 Go, Frigate ~0,5 Go. Personne
 # ne joue sur cette carte, donc l'index du site ne dépend jamais d'une partie.
-# stella en relève pendant les trois jours d'essai, puis sa carte s'en va.
+# Aucune relève : vega arrêtée, les plongements attendent.
 #
 # LES MÊMES OCTETS qu'avant : gpustack/bge-m3-GGUF bge-m3-FP16.gguf a le
 # sha256 du blob qu'Ollama servait sur bob (daec91ff…). Mesuré le 2026-12-10,
@@ -50,11 +50,6 @@ spec:
             nodeSelectorTerms:
               - matchExpressions:
                   - { key: gpu, operator: In, values: [nvidia] }
-                  - { key: kubernetes.io/hostname, operator: In, values: [vega, stella] }
-          preferredDuringSchedulingIgnoredDuringExecution:
-            - weight: 100
-              preference:
-                matchExpressions:
                   - { key: kubernetes.io/hostname, operator: In, values: [vega] }
       # nvidia-cdi : seule variante qui monte le pilote sur NixOS (frigate/runtimeclass.yaml).
       runtimeClassName: nvidia-cdi
