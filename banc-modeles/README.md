@@ -338,7 +338,8 @@ generates no text and llama-server answers 501 to the chat (2026-12-24).
 Stopped on 2026-12-24, started again on 2026-12-25 (Ludo). The cards of the
 two speech nodes are held by the house's speech models (`voix/`: the
 transcription and the voice). **The speech nodes are the arcades** (`arcade1`,
-`arcade2`, luna's gaming guests, an RTX 3050 8 GB each) since the cards were
+`arcade2`, luna's gaming guests, an RTX 3060 12 GB each since 2026-12-29, an
+RTX 3050 8 GB before) since the cards were
 re-dealt; stella and vega held those same cards from 2026-12-25 until then,
 and what they measured stays published (`veille.noeuds_publies`). The watch
 **takes both cards whole for its measurements** (Ludo, 2026-12-25):
@@ -470,7 +471,8 @@ A decision model writes no text: llama-server (v1.2.0 and later) gives it
 typed questions about a « state » through `POST /v1/systemone` and returns
 probabilities. The chat bench cannot measure one (501 on a chat request), so
 they have a bench of their own, **at night**: on vega's CPU, then on the
-RTX 3050 8 GB of the arcades. (On luna's CPU and on the cards of stella and
+card of the arcades: an RTX 3060 12 GB since 2026-12-29, an RTX 3050 8 GB before.
+What the 3050s measured is not asked again. (On luna's CPU and on the cards of stella and
 vega until the cards were re-dealt: vega has the same Xeon W-2135 and the
 cards are the same two, so the figures compare.)
 

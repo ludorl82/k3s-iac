@@ -2,9 +2,9 @@
 
 Two services: the voice (below) and the [transcription](#transcription).
 
-**Where they run.** On the RTX 3050 8 GB of the arcades (`arcade1`,
+**Where they run.** On the RTX 3060 12 GB of the arcades (`arcade1`,
 `arcade2`: luna's gaming guests, k3s nodes that stay on), one service a card:
-together they take 7.9 GB, a card has 8. An arcade someone plays on is in
+together they take 7.9 GB, a card has 12. An arcade someone plays on is in
 **game mode** (taint `jeu=actif:NoExecute`, nixos-iac `hosts/luna`,
 `arcade-ctl`) and evicts its pods:
 
