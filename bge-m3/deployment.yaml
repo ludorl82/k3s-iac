@@ -1,15 +1,15 @@
 # bge-m3 : les plongements (embeddings) de la recherche du site, d'articles-mcp
-# et de l'index des articles, servis par llama.cpp sur la RTX 3060 Laptop de stella.
+# et de l'index des articles, servis par llama.cpp sur la GTX 1650 de vega.
 #
 # Pourquoi ici et plus dans l'Ollama de bob (2026-12-10, Ludo : « on peut
 # déplacer bge-m3 sur un autre serveur, pas bob ni luna ») : qwen4 à 256k
 # prend les trois 3060 de bob (34,4 Go mesurés, ~1 Go libre par carte), il ne
 # reste plus de place pour bge-m3 à côté. D'abord sur la 3050 de vega, puis
-# sur la carte de luna (2026-12-25) ; depuis la redistribution des cartes,
-# sur la RTX 3060 Laptop 6 Go de stella, avec Frigate (frigate/deployment.yaml)
-# et, en relève, la voix : bge-m3 y prend ~1,1 Go, Frigate ~0,5 Go. C'est la
-# seule carte sur laquelle personne ne joue (les 3050 8 Go sont aux arcades),
-# donc l'index du site ne dépend jamais d'une partie. Pas de nœud de relève.
+# sur la carte de luna (2026-12-25), puis celle de stella (2026-12-27).
+# Depuis le 2026-12-29, sur la GTX 1650 4 Go de vega, avec Frigate
+# (frigate/deployment.yaml) : bge-m3 y prend ~1,1 Go, Frigate ~0,5 Go. Personne
+# ne joue sur cette carte, donc l'index du site ne dépend jamais d'une partie.
+# stella en relève pendant les trois jours d'essai, puis sa carte s'en va.
 #
 # LES MÊMES OCTETS qu'avant : gpustack/bge-m3-GGUF bge-m3-FP16.gguf a le
 # sha256 du blob qu'Ollama servait sur bob (daec91ff…). Mesuré le 2026-12-10,
@@ -25,7 +25,7 @@
 #   - Worker du site  : https://cerveau.tptpt.net/v1/embeddings, que le
 #                       tunnel envoie ici (cloudflare-iac tunnels.tf)
 #
-# Le modèle (1,16 Go) est téléchargé une fois dans /var/lib/bge-m3 de stella
+# Le modèle (1,16 Go) est téléchargé une fois dans /var/lib/bge-m3 du nœud
 # par l'initContainer, vérifié par sha256 ; une réinstallation retélécharge.
 apiVersion: apps/v1
 kind: Deployment
@@ -50,7 +50,12 @@ spec:
             nodeSelectorTerms:
               - matchExpressions:
                   - { key: gpu, operator: In, values: [nvidia] }
-                  - { key: kubernetes.io/hostname, operator: In, values: [stella] }
+                  - { key: kubernetes.io/hostname, operator: In, values: [vega, stella] }
+          preferredDuringSchedulingIgnoredDuringExecution:
+            - weight: 100
+              preference:
+                matchExpressions:
+                  - { key: kubernetes.io/hostname, operator: In, values: [vega] }
       # nvidia-cdi : seule variante qui monte le pilote sur NixOS (frigate/runtimeclass.yaml).
       runtimeClassName: nvidia-cdi
       automountServiceAccountToken: false
