@@ -4,9 +4,7 @@
 id: emxbancdeci1
 title: "Banc d'essai des modèles de décision"
 category: Maintenance
-# Disabled on 2026-12-29 (Ludo): the arcades have no graphics card until new
-# ones are bought. Enable again once the arcades are back.
-enabled: 0
+enabled: 1
 timing:
   hours:
   - 1
@@ -19,7 +17,7 @@ timeout: 18600
 catch_up: 0
 max_children: 1
 notes: |-
-  Banc d'essai des modèles de décision, la nuit : le processeur de vega, puis les RTX 3050 8 Go des arcades (arcade1, arcade2). Ne touche pas à bob : il peut rouler en même temps que « Banc d'essai des modèles ».
+  Banc d'essai des modèles de décision, la nuit : le processeur de vega, puis les RTX 3060 12 Go des arcades (arcade1, arcade2). Ne touche pas à bob : il peut rouler en même temps que « Banc d'essai des modèles ».
 
   Lance le CronJob suspendu banc-decision (namespace banc-modeles), attend, journalise, supprime le Job.
   Rien de neuf (decision-catalogue.json, Hugging Face, version de llama.cpp, version des questions) = fin en quelques secondes, rien n'est touché.
