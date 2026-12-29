@@ -10,14 +10,14 @@ llama.cpp and the current questions: those of decision-catalogue.json first,
 then one found on Hugging Face. Two Jobs per model (decision.py inside), in
 two phases:
 
-1. The CPU's, on vega (on luna until the cards were re-dealt: the same Xeon
-   W-2135, so the figures compare; luna's arcades stay on now and hold the
-   house's speech models). Before the first one, vega is emptied (nixos-iac
-   hosts/vega, decision-ctl « preparer »): every guest moves to stella or
+1. The CPU's, on stella (on vega until 2026-12-29, when Frigate and bge-m3
+   moved there, and on luna before: the same Xeon W-2135, so the figures
+   compare). Before the first one, stella is emptied (nixos-iac hosts/stella,
+   decision-ctl « preparer »): every guest moves to vega or
    luna, so a 30 GB model has the RAM and the times mean something. After
-   the last one the guests that were moved come back to vega (nixos-iac
-   modules/decision-retour.nix, « ramener » on stella and luna). No new
-   model = vega is not touched.
+   the last one the guests that were moved come back to stella (nixos-iac
+   modules/decision-retour.nix, « ramener » on vega and luna). No new
+   model = stella is not touched.
 2. The card's, on the RTX 3050 8 GB of the arcades (« carte » in the
    catalogue), one model per node at a time; an arcade someone plays on is
    left out (game mode, veille_voix.in_game), and a Job a game evicts is

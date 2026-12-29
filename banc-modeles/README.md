@@ -470,11 +470,12 @@ English.
 A decision model writes no text: llama-server (v1.2.0 and later) gives it
 typed questions about a « state » through `POST /v1/systemone` and returns
 probabilities. The chat bench cannot measure one (501 on a chat request), so
-they have a bench of their own, **at night**: on vega's CPU, then on the
+they have a bench of their own, **at night**: on stella's CPU, then on the
 card of the arcades: an RTX 3060 12 GB since 2026-12-29, an RTX 3050 8 GB before.
-What the 3050s measured is not asked again. (On luna's CPU and on the cards of stella and
-vega until the cards were re-dealt: vega has the same Xeon W-2135 and the
-cards are the same two, so the figures compare.)
+What the 3050s measured is not asked again. (The CPU was vega's until
+2026-12-29, when Frigate and bge-m3 moved there, and luna's before: all three
+are a Xeon W-2135, so the figures compare. The 3050s were in stella and vega
+until the cards were re-dealt.)
 
 - `decision-catalogue.json`: the models, the watch's settings, and the cases
   (`questions`), written from uses in the lab: routing a voice command,
@@ -485,13 +486,13 @@ cards are the same two, so the figures compare.)
   not measured yet with the current llama.cpp (the version the chat bench
   settled on) and the current `questions.version`. The catalogue first, then
   one model a run found on Hugging Face (tag `decision-model`, GGUF, files
-  that fit in vega's RAM).
+  that fit in stella's RAM).
 - `decision.py`: the Job of one model, image
   `ghcr.io/ggml-org/llama.cpp:full-<version>` (python and `/app/llama-server`).
   Per use: right answers, median time of a decision, mean probability given to
   right and to wrong answers.
 
-**Two Jobs a model, in two phases: the CPU on vega, then a card on arcade1 or
+**Two Jobs a model, in two phases: the CPU on stella, then a card on arcade1 or
 arcade2** (`veille.carte` in the catalogue; Ludo, 2026-12-27). An arcade in
 game mode is left out, and a card Job a game evicts is not counted
 (« Game mode » above). The second Job asks
@@ -531,7 +532,7 @@ decision, right answers, video memory taken, and the node.
   is `pas_sur_la_carte` and no time is kept: a time measured half on the CPU
   is not the card's.
 - **The CPU first, and the guests home before the cards.** The CPU Jobs of
-  the night all run first; vega's guests are back before the speech models
+  the night all run first; stella's guests are back before the speech models
   are paused, so the pause lasts the card Jobs only (20 minutes a model at
   most, two at a time).
 - **Catching up.** A model whose CPU measurement is there (`statut` ok) and
@@ -540,11 +541,11 @@ decision, right answers, video memory taken, and the node.
   bench kept the cards, and **those measured on luna's card before
   2026-12-27** (a `carte` without `carte_noeud` in the state), whose `carte`
   is replaced. What stella and vega measured while they held these cards
-  stands (`carte.noeuds_avant`). A night with only card Jobs does not touch vega.
+  stands (`carte.noeuds_avant`). A night with only card Jobs does not touch stella.
 - **Red**: a card Job that fails for a model of the catalogue, or speech
   models that would not stop. Not fitting is a result; cards held by the
   speech bench all night are not red either.
-- stella's card (an RTX 3060 Laptop, Frigate's and bge-m3's) is not
+- vega's card (a GTX 1650, Frigate's and bge-m3's) is not
   measured on: the watch refuses a card Job on a node outside `carte.noeuds`.
 
 **The set of the day** (`veille.jour` in the catalogue; Ludo, 2026-12-27).
@@ -588,21 +589,21 @@ watch asks a second set that changes every day:
   not be asked (the bench then goes on with what the bucket holds). A night
   without verdicts is not, and neither is a set too small to ask.
 
-**vega is emptied first.** With something to measure, the watch runs
-`preparer` on vega over SSH (nixos-iac `hosts/vega`, `decision-ctl`, forced
-command of the bench's key): every guest moves live to stella or luna. After
+**stella is emptied first.** With something to measure, the watch runs
+`preparer` on stella over SSH (nixos-iac `hosts/stella`, `decision-ctl`, forced
+command of the bench's key): every guest moves live to vega or luna. After
 the last Job the watch brings back the guests that were moved (`ramener` on
-stella and luna, nixos-iac `modules/decision-retour.nix`). A guest that does
+vega and luna, nixos-iac `modules/decision-retour.nix`). A guest that does
 not come back: the event is red. A node `preparer` refuses to empty (code 3):
 nothing runs, the event is red. A guest that could not move stays, and the
-results name it (`voisins`). Nothing new: vega is not touched. The arcades
+results name it (`voisins`). Nothing new: stella is not touched. The arcades
 are no longer shut down for the bench: they stay on and hold the house's
 speech models.
 
 **Where the models are.** The NAS first (`/modeles/gguf/<repo>/`, the chat
 bench's archive and its `max_go`), then Hugging Face. A model of the catalogue
 (`garder`) is copied to the NAS after its run; a discovered one is not. Every
-Job ends by emptying its node's cache (`/var/lib/banc-decision`, on vega and
+Job ends by emptying its node's cache (`/var/lib/banc-decision`, on stella and
 on the two speech nodes): a node keeps nothing, so there is no cleanup to
 schedule.
 
@@ -610,13 +611,14 @@ State in the bucket: `decision-etat.json`, `decision-index.json`,
 `decision-jour-index.json` (the sets of the day), and the
 lease `cartes-voix.json` shared with the speech bench. Red in Cronicle: a
 model of the catalogue without a measurement, a kept model the NAS did not
-take, vega not prepared, or a guest not back on vega.
+take, stella not prepared, or a guest not back on stella.
 
 **Frigate and bge-m3 lived on luna** from 2026-12-25 to the re-deal of the
 cards: the CPU times measured on luna in that span carry that neighbour
 (measured on 2026-12-25: Frigate's three containers took about 0.45 core of
-12 threads and 2.0 GB of RAM, bge-m3 idle 0.002 core and 0.8 GB). On vega the
-CPU Jobs have no such neighbour: both are pinned to stella.
+12 threads and 2.0 GB of RAM, bge-m3 idle 0.002 core and 0.8 GB). On stella the
+CPU Jobs have no such neighbour: both prefer vega since 2026-12-29 (stella is
+their relief until its card leaves; a night they spend there carries them).
 
 First figures, by hand, 2026-12-24, luna with its guests still there, 6
 threads, 53 cases:

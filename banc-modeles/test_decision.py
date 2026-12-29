@@ -219,7 +219,9 @@ class Watch(unittest.TestCase):
         m = self.cat["modeles"][0]
         job = vd.manifest(m, "v1.2.0", self.cat, NOW, nas=True)
         spec = job["spec"]["template"]["spec"]
-        self.assertEqual(spec["nodeSelector"], {"kubernetes.io/hostname": "vega"})
+        # Not vega: Frigate and bge-m3 live there and would weigh on the times.
+        self.assertEqual(spec["nodeSelector"], {"kubernetes.io/hostname": "stella"})
+        self.assertNotIn(self.cat["veille"]["ssh"], self.cat["veille"]["retour"])
         self.assertEqual(spec["containers"][0]["image"], "ghcr.io/ggml-org/llama.cpp:full-v1.2.0")
         self.assertEqual([v["name"] for v in spec["volumes"]], ["cache", "scripts", "archive"])
         self.assertNotIn("archive", [v["name"] for v in vd.manifest(m, "v1.2.0", self.cat, NOW)["spec"]["template"]["spec"]["volumes"]])
@@ -246,7 +248,7 @@ class Watch(unittest.TestCase):
             self.assertNotEqual(job["metadata"]["name"], cpu["metadata"]["name"])
             # It fetches the files itself: the NAS is mounted there too.
             self.assertIn("archive", [v["name"] for v in spec["volumes"]])
-        for elsewhere in ("stella", "vega", "luna"):          # stella's card is Frigate's and bge-m3's
+        for elsewhere in ("stella", "vega", "luna"):          # vega's card is Frigate's and bge-m3's
             with self.assertRaises(ValueError):
                 vd.manifest(m, "v1.2.0", self.cat, NOW, card=elsewhere)
 
@@ -526,12 +528,12 @@ class Watch(unittest.TestCase):
                             for m in self.cat["modeles"]}}
         self.assertEqual(self.run_watch(**{"decision-etat.json": done}), ([], []))
 
-    def test_a_run_measures_the_cpu_on_vega_then_the_cards_of_the_arcades(self):
+    def test_a_run_measures_the_cpu_on_stella_then_the_cards_of_the_arcades(self):
         results, calls = self.run_watch()
         self.assertEqual(calls[0], "prepare")
         n = self.cat["veille"]["par_nuit"]
         self.assertEqual((calls.count("prepare"), calls.count("job"), len(self.cards(calls)), calls[-1]), (1, n, n, "notify"))
-        # The guests are back on vega before the speech models are paused, and
+        # The guests are back on stella before the speech models are paused, and
         # those are back before anybody is told.
         order = [c for c in calls if c in ("job", "notify") or isinstance(c, tuple) and c[0] != "carte" or c[:1] == ("carte",)]
         order = ["carte" if c[:1] == ("carte",) else c[0] if isinstance(c, tuple) else c for c in order]
@@ -545,9 +547,9 @@ class Watch(unittest.TestCase):
         self.assertNotIn("pause", state)
         self.assertEqual(self.written["cartes-voix.json"], {})
         row = self.written["decision-index.json"][0]
-        self.assertEqual((row["noeud"], row["carte"]["usages"]["tout"]["ms_median"]), ("vega", 900))
+        self.assertEqual((row["noeud"], row["carte"]["usages"]["tout"]["ms_median"]), ("stella", 900))
         self.assertIn(row["carte"]["noeud"], ("arcade1", "arcade2"))
-        self.assertIn(("back", ["robin"], ["ludorl82@stella.tptpt.in", "ludorl82@luna.tptpt.in"]), calls)
+        self.assertIn(("back", ["robin"], ["ludorl82@vega.tptpt.in", "ludorl82@luna.tptpt.in"]), calls)
         self.assertEqual((vd.failed(results), len(results)), ([], n))
         self.assertIn(f"{n} modèles", self.notes[0][0])
 
@@ -664,7 +666,7 @@ class Watch(unittest.TestCase):
 
     def test_a_guest_that_does_not_come_back_is_red(self):
         results, _ = self.run_watch(left=["robin"])
-        self.assertEqual(vd.failed(results), ["vega"])
+        self.assertEqual(vd.failed(results), ["stella"])
         self.assertIn("robin", results[-1]["erreur"])
         self.assertEqual(vd.line(results[0]), f"{self.cat['modeles'][0]['id']} : 5 justes sur 6, 0,9 s par décision ; carte : 5 justes, 900 ms")
 
@@ -672,7 +674,7 @@ class Watch(unittest.TestCase):
         def busy(target, log):
             raise vd.Busy("l'hôte n'a pas été vidé")
         results, calls = self.run_watch(prepare=busy)
-        self.assertEqual((calls, vd.failed(results)), (["notify"], ["vega"]))
+        self.assertEqual((calls, vd.failed(results)), (["notify"], ["stella"]))
 
     def test_the_card_jobs_leave_an_arcade_in_game_mode_alone(self):
         before = {"decision-etat.json": {"mesures": {vd.key(m, "v1.2.0", self.cat): {"statut": "ok"}

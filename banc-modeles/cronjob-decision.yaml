@@ -1,13 +1,14 @@
 # The decision models' watch: measures, at night, the decision models nobody
 # has measured yet (decision-catalogue.json, then what is new on Hugging
-# Face), two disposable Jobs per model: vega's CPU, then the RTX 3050 8 GB of
+# Face), two disposable Jobs per model: stella's CPU, then the RTX 3050 8 GB of
 # an arcade (arcade1, arcade2). See README.md, « Decision models ».
 #
 # Apart from banc-veille on purpose: it does not touch bob. Before the first
-# CPU measurement it empties vega over SSH (nixos-iac hosts/vega,
-# decision-ctl): its guests move to stella or luna; it brings those back when
-# the CPU Jobs are done. On luna until the cards were re-dealt: the arcades
-# stay on now, and the bench no longer shuts them down.
+# CPU measurement it empties stella over SSH (nixos-iac hosts/stella,
+# decision-ctl): its guests move to vega or luna; it brings those back when
+# the CPU Jobs are done. On vega until 2026-12-29 (Frigate and bge-m3 live
+# there now), on luna before that: the arcades stay on now, and the bench no
+# longer shuts them down.
 # For the card Jobs it scales the house's speech models to zero and puts them
 # back (« pause » in stt-catalogue.json, voix/rbac-banc.yaml: the Role the
 # speech bench already uses, same ServiceAccount), and shares the two cards
@@ -20,7 +21,7 @@
 # décision »): kubectl create job -n banc-modeles --from=cronjob/banc-decision.
 #
 # Secrets (see cronjob.yaml): banc-modeles-s3 for the state and the results,
-# banc-ssh for vega, stella and luna (the key bob already knows, forced there
+# banc-ssh for stella, vega and luna (the key bob already knows, forced there
 # to decision-ctl and decision-retour) and for the console (forced to
 # decision-jour: the set of the day),
 # banc-ntfy (optional) for the line on Ludo's phone.
