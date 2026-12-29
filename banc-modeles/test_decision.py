@@ -707,8 +707,10 @@ class Watch(unittest.TestCase):
                                     {"modele": "d", "statut": "ok", "archive_erreur": "plein"},
                                     {"modele": "e", "statut": "ok", "carte": {"statut": "echec"}},
                                     {"modele": "f", "statut": "ok", "carte": {"statut": "ne_rentre_pas"}},
-                                    {"modele": "g", "statut": "ok", "carte": {"statut": "echec"}, "decouvert": True}]),
-                         ["a", "d", "e"])
+                                    {"modele": "g", "statut": "ok", "carte": {"statut": "echec"}, "decouvert": True},
+                                    {"modele": "h", "statut": "ok", "carte": "NVIDIA GeForce RTX 3060"},      # set of the day
+                                    {"modele": "i", "statut": "echec", "carte": "NVIDIA GeForce RTX 3060"}]),
+                         ["a", "d", "e", "i"])
 
 
 if __name__ == "__main__":
