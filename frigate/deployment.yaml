@@ -1,10 +1,11 @@
 # Frigate NVR. Stateless on the node since 2026-10-24: the data is on the
 # QNAP (storage.yaml), so the pod could run on any node with an NVIDIA card.
-# On vega, on its GTX 1650 4 GB, with the embeddings (bge-m3/): about 1.7 GB
+# On vega, on its RTX 3050 8 GB (since 2026-12-31, a GTX 1650 4 GB for two
+# days before), with the embeddings (bge-m3/): about 1.7 GB
 # of the card for the two. No relief node: vega down, the cameras wait for it
 # (Ludo, 2026-12-29). Nobody plays on that card, so the cameras
 # never depend on a game. There is no device plugin, so nothing enforces who
-# uses a card: do not add a third, it would not fit.
+# uses a card: measure before adding a third.
 # Before that it was on stella (from 2026-12-27), on luna, vega in relief
 # (from 2026-12-25), on vega (2026-12-24), and until 2026-10-24
 # one host held its data in /home/ludorl82/opt/frigate.
