@@ -1,10 +1,8 @@
 # Frigate NVR. Stateless on the node since 2026-10-24: the data is on the
 # QNAP (storage.yaml), so the pod could run on any node with an NVIDIA card.
 # On vega, on its GTX 1650 4 GB, with the embeddings (bge-m3/): about 1.7 GB
-# of the card for the two. stella's RTX 3060 Laptop is in relief for the time
-# of the trial (2026-12-29, three days), then leaves: vega down, the pod
-# starts there about six minutes later (the node's 300 s eviction delay) and
-# does not come back by itself. Nobody plays on either card, so the cameras
+# of the card for the two. No relief node: vega down, the cameras wait for it
+# (Ludo, 2026-12-29). Nobody plays on that card, so the cameras
 # never depend on a game. There is no device plugin, so nothing enforces who
 # uses a card: do not add a third, it would not fit.
 # Before that it was on stella (from 2026-12-27), on luna, vega in relief
@@ -56,11 +54,6 @@ spec:
             nodeSelectorTerms:
               - matchExpressions:
                   - { key: gpu, operator: In, values: [nvidia] }
-                  - { key: kubernetes.io/hostname, operator: In, values: [vega, stella] }
-          preferredDuringSchedulingIgnoredDuringExecution:
-            - weight: 100
-              preference:
-                matchExpressions:
                   - { key: kubernetes.io/hostname, operator: In, values: [vega] }
       initContainers:
         - name: restore
