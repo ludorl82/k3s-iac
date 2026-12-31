@@ -1,12 +1,13 @@
 # bge-m3 : les plongements (embeddings) de la recherche du site, d'articles-mcp
-# et de l'index des articles, servis par llama.cpp sur la GTX 1650 de vega.
+# et de l'index des articles, servis par llama.cpp sur la RTX 3050 de vega.
 #
 # Pourquoi ici et plus dans l'Ollama de bob (2026-12-10, Ludo : « on peut
 # déplacer bge-m3 sur un autre serveur, pas bob ni luna ») : qwen4 à 256k
 # prend les trois 3060 de bob (34,4 Go mesurés, ~1 Go libre par carte), il ne
 # reste plus de place pour bge-m3 à côté. D'abord sur la 3050 de vega, puis
 # sur la carte de luna (2026-12-25), puis celle de stella (2026-12-27).
-# Depuis le 2026-12-29, sur la GTX 1650 4 Go de vega, avec Frigate
+# Depuis le 2026-12-29 sur vega, avec Frigate ; sa carte est une RTX 3050 8 Go
+# depuis le 2026-12-31 (une GTX 1650 4 Go avant)
 # (frigate/deployment.yaml) : bge-m3 y prend ~1,1 Go, Frigate ~0,5 Go. Personne
 # ne joue sur cette carte, donc l'index du site ne dépend jamais d'une partie.
 # Aucune relève : vega arrêtée, les plongements attendent.

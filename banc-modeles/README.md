@@ -545,7 +545,7 @@ decision, right answers, video memory taken, and the node.
 - **Red**: a card Job that fails for a model of the catalogue, or speech
   models that would not stop. Not fitting is a result; cards held by the
   speech bench all night are not red either.
-- vega's card (a GTX 1650, Frigate's and bge-m3's) is not
+- vega's card (an RTX 3050 8 GB, Frigate's and bge-m3's) is not
   measured on: the watch refuses a card Job on a node outside `carte.noeuds`.
 
 **The set of the day** (`veille.jour` in the catalogue; Ludo, 2026-12-27).
