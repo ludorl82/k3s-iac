@@ -35,7 +35,7 @@ spec:
       # pod stuck in Init is visible, a scheduler that silently skips is not.
       initContainers:
         - name: wait-for-s3-dns
-          image: soulteary/cronicle:0.9.80
+          image: soulteary/cronicle:0.9.150
           command:
             - sh
             - -c
@@ -47,7 +47,7 @@ spec:
               done
       containers:
         - name: cronicle
-          image: soulteary/cronicle:0.9.80
+          image: soulteary/cronicle:0.9.150
           env:
             - name: KUBECONFIG
               value: /root/.kube/config
